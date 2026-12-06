@@ -311,14 +311,17 @@ export class HandController {
     const tips = [8, 12, 16, 20];
     let sumDist = 0;
     let extendedFingers = 0;
+    let curledFingers = 0;
     for (const [finger, tip] of tips.entries()) {
       const tipDistance = Math.hypot(lm[tip].x - wrist.x, lm[tip].y - wrist.y);
       sumDist += tipDistance;
       const joint = lm[tip - 2];
       const jointDistance = Math.hypot(joint.x - wrist.x, joint.y - wrist.y);
       if (tipDistance - jointDistance > palmSize * 0.20) extendedFingers |= 1 << finger;
+      if (tipDistance < jointDistance - palmSize * 0.08) curledFingers++;
     }
     const openScore = sumDist / (4 * palmSize);
+    const isFist = openScore < 1.18 && curledFingers >= 3;
     const pinchRatio = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) / palmSize;
     const fingerCount = extendedFingers === 7 ? 3 : extendedFingers === 3 ? 2 : extendedFingers === 1 ? 1 : 0;
     const fireworksLabel = this._trackFireworksGesture(pinchRatio >= 0.36 && !this.isPinching ? fingerCount : 0, now);
@@ -356,7 +359,7 @@ export class HandController {
 
     let label = '移手旋转 · 远近缩放';
 
-    if (pinchRatio < 0.36) {
+    if (!isFist && pinchRatio < 0.36) {
       this.pinchReleaseSince = 0;
       const started = !this.isPinching;
       this.isPinching = true;
@@ -396,7 +399,7 @@ export class HandController {
         label = '张掌 · 星云散开';
         this._debounceMode('SCATTER', now);
       } else if (openScore < 1.18) {
-        label = '握拳 · 聚合成树';
+        label = '握拳 · 聚合成蛋糕';
         this._debounceMode('TREE', now);
       } else {
         this.pendingMode = null;
@@ -404,7 +407,7 @@ export class HandController {
     }
 
     this.handState.pinching = this.isPinching;
-    this.handState.aimFrozen = pinchRatio < 0.44 || this.isPinching;
+    this.handState.aimFrozen = !isFist && (pinchRatio < 0.44 || this.isPinching);
     this._emitLabel(label, true);
   }
 
@@ -454,9 +457,14 @@ export class HandController {
     }
 
     ctx.clearRect(0, 0, c.width, c.height);
-    // 镜像映射手部关键点骨架（视频已通过 CSS scaleX(-1) 零拷贝展示）
-    ctx.strokeStyle = 'rgba(249, 221, 160, 0.88)';
-    ctx.lineWidth = 1.6;
+    // 仅绘制纯黑夜空背景上的发光手部骨架（摄像头画面已隐藏）
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 244, 222, 0.92)';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = 'rgba(249, 221, 160, 0.72)';
+    ctx.shadowBlur = 6;
     ctx.beginPath();
     for (const [a, b] of HAND_CONNECTIONS) {
       const ax = (1 - lm[a].x) * c.width;
@@ -468,14 +476,16 @@ export class HandController {
     }
     ctx.stroke();
 
+    ctx.shadowBlur = 4;
     for (let i = 0; i < lm.length; i++) {
       const x = (1 - lm[i].x) * c.width;
       const y = lm[i].y * c.height;
-      ctx.fillStyle = i === 4 || i === 8 ? '#ff9ee2' : '#fff6dc';
+      ctx.fillStyle = i === 4 || i === 8 ? '#ff9ee2' : '#fff7e6';
       ctx.beginPath();
-      ctx.arc(x, y, i === 4 || i === 8 ? 3 : 2, 0, Math.PI * 2);
+      ctx.arc(x, y, i === 4 || i === 8 ? 3.2 : 2.2, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
     this.hadSkeleton = true;
   }
 

@@ -394,7 +394,7 @@ export class PhotoWall {
       const halfHeight = item.depth * tanHalfFov;
       this._projVec.copy(item.targetPos).project(camera);
       item.screenPos.set(this._projVec.x * aspect, this._projVec.y);
-      item.screenRadius = Math.min(0.24, this.frameSize * 0.44 * scale / halfHeight);
+      item.screenRadius = Math.min(0.28, this.frameSize * 0.44 * scale / halfHeight);
       if (compact) {
         const margin = item.screenRadius + 0.025;
         fitX = Math.min(fitX, (aspect - margin) / Math.max(0.01, Math.abs(item.screenPos.x)));
@@ -465,9 +465,10 @@ export class PhotoWall {
     const tanHalfFov = Math.tan(fovRad * 0.5);
     let maxOpacity = 0;
     this._sortList.length = 0;
-    const galleryScale = (0.05 + 1.15 * scatterReveal) * introReveal
+    const baseScatterSize = camera.aspect >= 0.9 ? 1.85 : 1.38;
+    const galleryScale = (0.05 + baseScatterSize * scatterReveal) * introReveal
       * Math.min(1, 0.80 + camera.aspect * 0.20)
-      * clamp(Math.sqrt(14 / this.items.length), 0.76, 1);
+      * clamp(Math.sqrt(14 / this.items.length), 0.72, 1);
 
     for (const item of this.items) {
       const tx = item.treeBase.x * cosT - item.treeBase.z * sinT;

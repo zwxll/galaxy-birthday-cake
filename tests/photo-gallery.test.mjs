@@ -358,3 +358,36 @@ test('a steady 3, 2, 1 gesture triggers fireworks once and resets on timeout or 
   pose(4, 9000);
   assert.ok(modes.includes('SCATTER'));
 });
+
+test('HandController treats a balled fist as cake aggregation even when thumb touches index tip', () => {
+  globalThis.window = { matchMedia: () => ({ matches: false }), innerWidth: 1280, innerHeight: 720 };
+  const labels = [];
+  const modes = [];
+  let grabs = 0;
+  const hand = new HandController({
+    hasPhotos: () => true,
+    onGestureLabel: (label) => labels.push(label),
+    onModeCommand: (mode) => modes.push(mode),
+    onPinchGrab: () => { grabs++; },
+  });
+
+  const fistLandmarks = () => {
+    const lm = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.56 }));
+    lm[0] = { x: 0.5, y: 0.65 };
+    lm[9] = { x: 0.5, y: 0.50 }; // palmSize = 0.15
+    for (const tip of [8, 12, 16, 20]) {
+      lm[tip - 2] = { x: 0.5, y: 0.51 }; // jointDistance = 0.14
+      lm[tip] = { x: 0.5, y: 0.55 };     // tipDistance = 0.10 (< 0.14 - 0.012)
+    }
+    lm[4] = { x: 0.5, y: 0.54 }; // pinchRatio = 0.01 / 0.15 < 0.36
+    return lm;
+  };
+
+  hand._processLandmarks(fistLandmarks(), 1000);
+  hand._processLandmarks(fistLandmarks(), 1250);
+
+  assert.equal(labels.at(-1), '握拳 · 聚合成蛋糕');
+  assert.deepEqual(modes, ['TREE']);
+  assert.equal(grabs, 0);
+  assert.equal(hand.handState.aimFrozen, false);
+});

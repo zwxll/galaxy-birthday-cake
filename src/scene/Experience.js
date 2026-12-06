@@ -125,7 +125,7 @@ export class Experience {
     this.fireworkCountdown = false;
     this.autoRotate = true;
 
-    this.introDuration = 3.6;
+    this.introDuration = 6.8;
     this.introElapsed = 0;
     this.introProgress = 0;
     this.introStarBurstDone = false;
@@ -158,7 +158,7 @@ export class Experience {
     this.pointerDownMeta = null;
 
     this._tmpVec = new THREE.Vector3();
-    this._crownVec = new THREE.Vector3(0, 9.48, 0);
+    this._crownVec = new THREE.Vector3(0, 8.68, 0);
     this._raycaster = new THREE.Raycaster();
     this._ndc = new THREE.Vector2();
     this._hitPlane = new THREE.Plane();
@@ -990,11 +990,11 @@ export class Experience {
       }
 
       if (!this.dragging.size && this.autoRotate && this.mode !== 'FOCUS' && !this.hoveredPhotoId) {
-        const rotSpeed = this.mode === 'SCATTER' ? 0.045 : 0.08;
+        const rotSpeed = this.mode === 'SCATTER' ? 0.032 : 0.035;
         this.targetYaw += dt * rotSpeed;
       }
 
-      const camDamp = 1 - Math.exp(-dt * (this.introProgress < 0.9 ? 3.2 : 11.0));
+      const camDamp = 1 - Math.exp(-dt * (this.introProgress < 0.9 ? 1.8 : 11.0));
       this.yaw += (this.targetYaw - this.yaw) * camDamp;
       this.pitch += (this.targetPitch - this.pitch) * camDamp;
       this.distance += (this.targetDistance - this.distance) * camDamp;
@@ -1003,7 +1003,7 @@ export class Experience {
         this.mode === 'SCATTER' || (this.mode === 'FOCUS' && this.modeBeforeFocus === 'SCATTER')
           ? 1.0
           : 0.0;
-      const scatterRate = targetScatter < this.scatterFactor ? 1.45 : 3.4;
+      const scatterRate = targetScatter < this.scatterFactor ? 1.05 : 2.8;
       this.scatterFactor += (targetScatter - this.scatterFactor) * (1 - Math.exp(-dt * scatterRate));
       const treeReady = this.introCompleted && this.scatterFactor < 0.03;
       this._advanceCountdown(dt, treeReady);

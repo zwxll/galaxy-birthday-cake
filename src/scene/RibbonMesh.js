@@ -49,7 +49,7 @@ void main() {
   float fadeScatter = 1.0 - smoothstep(0.0, 0.45, u_scatter);
   if (fadeScatter <= 0.001) discard;
 
-  float tierH = clamp((v_tier * 0.16) + 0.14, 0.14, 0.78);
+  float tierH = clamp(v_tier * 0.24 + 0.16, 0.16, 0.76);
   float reveal = smoothstep(tierH - 0.08, tierH + 0.08, smoothstep(0.12, 0.80, u_intro));
   if (reveal <= 0.001) discard;
 
