@@ -1003,7 +1003,8 @@ export class Experience {
         this.mode === 'SCATTER' || (this.mode === 'FOCUS' && this.modeBeforeFocus === 'SCATTER')
           ? 1.0
           : 0.0;
-      this.scatterFactor += (targetScatter - this.scatterFactor) * (1 - Math.exp(-dt * 3.4));
+      const scatterRate = targetScatter < this.scatterFactor ? 1.45 : 3.4;
+      this.scatterFactor += (targetScatter - this.scatterFactor) * (1 - Math.exp(-dt * scatterRate));
       const treeReady = this.introCompleted && this.scatterFactor < 0.03;
       this._advanceCountdown(dt, treeReady);
       const showReady = treeReady && !this.fireworkCountdown;

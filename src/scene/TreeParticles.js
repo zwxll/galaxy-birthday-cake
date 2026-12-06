@@ -628,11 +628,14 @@ void main() {
   float edgeFade = (1.0 - smoothstep(1.60, 2.10, r)) * (1.0 - smoothstep(1.70, 2.10, abs(p.x)));
 
   float aa = max(fwidth(sd), 0.006);
-  float starCov = (1.0 - smoothstep(-aa, aa, sd)) * v_morph;
-  float flameGlow = exp(-dot(p, p) * mix(5.2, 6.0, v_morph));
-  vec3 body = mix(u_starBody * 0.65, u_starCore * 0.45, flameGlow) * mix(flameGlow * 0.55, 1.0, v_morph) * max(starCov, 1.0 - v_morph);
+  float coverage = 1.0 - smoothstep(-aa, aa, sd);
+  float center = exp(-dot(p, p) * 6.0);
+  vec3 starBodyCol = mix(u_starBody, u_starCore, center) * coverage * v_morph;
+  float flameGlow = exp(-dot(p, p) * 5.2) * edgeFade;
+  vec3 flameBodyCol = mix(u_starBody * 0.65, u_starCore * 0.45, flameGlow) * flameGlow * 0.55 * (1.0 - v_morph);
+  vec3 body = starBodyCol + flameBodyCol;
 
-  float halo = exp(-max(sd, 0.0) * 7.0) * (1.0 - starCov) * 0.28;
+  float halo = exp(-max(sd, 0.0) * 7.0) * (1.0 - coverage) * 0.28;
   vec3 glow = (u_starBody * 0.30 + vec3(0.10)) * halo * v_morph;
   glow += (u_starCore * 0.09) * exp(-dot(p, p) * 2.6);
   glow += (u_starBody * 0.22 + u_starCore * 0.07) * (raysPrimary + raysSecondary);
