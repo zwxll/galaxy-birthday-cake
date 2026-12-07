@@ -91,6 +91,7 @@ export class Experience {
     this.onReticleUpdate = options.onReticleUpdate || (() => {});
     this.onPhotoFireworksChange = options.onPhotoFireworksChange || (() => {});
     this.onCrownBurst = options.onCrownBurst || (() => {});
+    this.onFirstFrame = options.onFirstFrame || (() => {});
     this.onFireworkSound = options.onFireworkSound || (() => {});
     this.onCountdownTick = options.onCountdownTick || (() => {});
     this.playFireworksWithoutPhotos = options.playFireworksWithoutPhotos || (complete => complete());
@@ -147,6 +148,7 @@ export class Experience {
 
     this.elapsed = 0;
     this.lastTs = 0;
+    this._firstFrameEmitted = false;
     this.active = true;
     this.rafId = 0;
     this.renderW = 0;
@@ -1046,6 +1048,10 @@ export class Experience {
         this.hoveredPhotoId
       );
       this._renderFrame();
+      if (!this._firstFrameEmitted) {
+        this._firstFrameEmitted = true;
+        this.onFirstFrame();
+      }
 
       // 每 500ms 刷新一次 FPS
       this.fpsFrames++;

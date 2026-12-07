@@ -74,10 +74,12 @@ body.landscape-rotated {
 
 body:not(.intro-pending) .landscape-toggle:not(.landscape-toggle-intro),
 body.mobile-playback .landscape-toggle:not(.landscape-toggle-intro) {
-  right: calc(64px + var(--view-safe-right));
+  top: calc(116px + var(--view-safe-top));
+  right: calc(12px + var(--view-safe-right));
 }
 
-body.playback-controls-hidden .toolbar-restore {
+body.playback-controls-hidden .toolbar-restore,
+body.playback-controls-hidden .sound-toggle {
   display: none;
 }
 
@@ -706,9 +708,9 @@ select:focus-visible,
     background: rgba(14, 10, 20, 0.36);
   }
 
-  body.playback-controls-hidden .sound-toggle,
   body.intro-pending:not(.mobile-playback) .sound-toggle {
-    top: calc(var(--view-safe-top) + 12px);
+    opacity: 0;
+    pointer-events: none;
   }
 
   .toolbar-restore-icon {

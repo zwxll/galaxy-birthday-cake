@@ -425,3 +425,81 @@ test('SoundEngine recovers from a hung pre-gesture resume() and starts on first 
   assert.equal(gestureUnlock, true);
   assert.equal(engine.isPlaying, true);
 });
+
+test('SoundEngine handles iOS interrupted state, audioSession playback, silent Audio kick, and MP3 retry', async (t) => {
+  const log = { instances: [], oscillators: [], filters: [], buffersStarted: 0, resumes: 0, suspends: 0 };
+  const BaseCtx = createFakeAudioContextClass(log);
+  class InterruptedIosCtx extends BaseCtx {
+    constructor() {
+      super();
+      this.state = 'interrupted';
+    }
+  }
+  const playedAudio = [];
+  const audioSession = { type: 'auto' };
+  const prevNav = globalThis.navigator;
+  const prevAudio = globalThis.Audio;
+
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15',
+      maxTouchPoints: 5,
+      audioSession,
+    },
+  });
+  globalThis.Audio = class MockHtmlAudio {
+    constructor(src) {
+      this.src = src;
+      this.playsInline = false;
+      this.volume = 1;
+    }
+    setAttribute() {}
+    async play() {
+      playedAudio.push(this);
+    }
+    pause() {}
+  };
+  globalThis.AudioContext = InterruptedIosCtx;
+
+  let fetchAttempt = 0;
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => ({
+    ok: fetchAttempt > 0,
+    async arrayBuffer() {
+      return new TextEncoder().encode(url).buffer;
+    },
+  });
+  InterruptedIosCtx.prototype.decodeAudioData = async function decode(arrayBuffer) {
+    return { decodedFrom: new TextDecoder().decode(arrayBuffer) };
+  };
+
+  t.after(() => {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+    if (prevAudio) globalThis.Audio = prevAudio;
+    else delete globalThis.Audio;
+    if (prevFetch) globalThis.fetch = prevFetch;
+    else delete globalThis.fetch;
+    delete globalThis.AudioContext;
+  });
+
+  const engine = new SoundEngine();
+  t.after(() => engine.dispose());
+
+  // Gesture unlock on iPhone activates playback session, plays silent WAV, kicks Web Audio, and resumes 'interrupted'
+  const ok = await engine.unlock({ fromGesture: true });
+  assert.equal(ok, true);
+  assert.equal(audioSession.type, 'playback');
+  assert.equal(playedAudio.length, 1);
+  assert.equal(playedAudio[0].playsInline, true);
+  assert.equal(log.buffersStarted, 1); // 1-sample Web Audio gesture kick
+
+  // First preload attempt fails -> resets _samplesPromise so retry succeeds
+  await engine.preloadFireworkSamples();
+  assert.equal(engine.samples.lift.length, 0);
+  assert.equal(engine._samplesPromise, null);
+
+  fetchAttempt = 1;
+  await engine.preloadFireworkSamples();
+  assert.equal(engine.samples.lift.length, 3);
+});

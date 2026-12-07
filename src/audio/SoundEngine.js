@@ -9,7 +9,17 @@ const FIREWORK_SAMPLE_FILES = {
   crackleSmall: ['crackle-sm-1.mp3'],
 };
 
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+function isAppleTouchDevice() {
+  const nav = globalThis.navigator;
+  if (!nav) return false;
+  const ua = nav.userAgent || '';
+  return /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && (nav.maxTouchPoints || 0) > 1);
+}
 
 function decodeAudioCompat(ctx, arrayBuffer) {
   return new Promise((resolve, reject) => {
@@ -49,6 +59,8 @@ export class SoundEngine {
     this.lastSparkMs = 0;
     this.sparkIndex = 0;
     this._onCtxStateChange = null;
+    this._silentAudio = null;
+    this._htmlAudioUnlocked = false;
   }
 
   get isPlaying() {
@@ -170,7 +182,11 @@ export class SoundEngine {
       }
     }
 
-    this._samplesPromise = Promise.all(tasks).then(() => this.samples);
+    this._samplesPromise = Promise.all(tasks).then(() => {
+      const total = Object.values(this.samples).reduce((sum, list) => sum + list.length, 0);
+      if (total === 0) this._samplesPromise = null;
+      return this.samples;
+    });
     return this._samplesPromise;
   }
 
@@ -559,12 +575,52 @@ export class SoundEngine {
     this.playBellNote(scale[this.sparkIndex++ % scale.length], 0.28, 0.08, 0, this.sfxGain, pan);
   }
 
-  async unlock() {
+  _activatePlaybackSession(fromGesture = false) {
+    try {
+      if (globalThis.navigator?.audioSession) {
+        globalThis.navigator.audioSession.type = 'playback';
+      }
+    } catch {}
+
+    if (!fromGesture || !isAppleTouchDevice()) return;
+
+    if (!this._htmlAudioUnlocked && typeof globalThis.Audio === 'function') {
+      try {
+        if (!this._silentAudio) {
+          const audioEl = new globalThis.Audio(SILENT_WAV_DATA_URI);
+          audioEl.playsInline = true;
+          audioEl.setAttribute?.('playsinline', '');
+          audioEl.volume = 0.01;
+          this._silentAudio = audioEl;
+        }
+        Promise.resolve(this._silentAudio.play?.())
+          .then(() => {
+            this._htmlAudioUnlocked = true;
+          })
+          .catch(() => {});
+      } catch {}
+    }
+
+    if (this.ctx) {
+      try {
+        const kickBuf = this.ctx.createBuffer?.(1, 1, this.ctx.sampleRate || 44100);
+        const kickSrc = this.ctx.createBufferSource?.();
+        if (kickBuf && kickSrc) {
+          kickSrc.buffer = kickBuf;
+          kickSrc.connect(this.ctx.destination);
+          kickSrc.start?.(0);
+        }
+      } catch {}
+    }
+  }
+
+  async unlock({ fromGesture = false } = {}) {
     if (!this.enabled || this.suspendedByPage) return false;
     const ctx = this.ensureAudio();
     if (!ctx) return false;
+    this._activatePlaybackSession(fromGesture);
 
-    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+    if (ctx.state !== 'running' && typeof ctx.resume === 'function') {
       let timerId;
       try {
         await Promise.race([
@@ -591,7 +647,7 @@ export class SoundEngine {
     this.noteStep = 0;
     this.enabled = true;
     this.stopMusicPlayback();
-    await this.unlock();
+    await this.unlock({ fromGesture: true });
     if (this.enabled && this.ctx?.state === 'running' && !this.musicTimer) {
       this.startMusicPlayback();
     }
@@ -609,7 +665,7 @@ export class SoundEngine {
     }
 
     this.enabled = true;
-    await this.unlock();
+    await this.unlock({ fromGesture: true });
     if (this.enabled && this.ctx?.state === 'running' && !this.musicTimer) {
       this.startMusicPlayback();
     }
@@ -649,6 +705,10 @@ export class SoundEngine {
     globalThis.clearTimeout(this._preloadTimer);
     this._preloadTimer = 0;
     globalThis.clearTimeout(this._duckRestoreTimer);
+    if (this._silentAudio) {
+      this._silentAudio.pause?.();
+      this._silentAudio = null;
+    }
     if (this.ctx) {
       if (this._onCtxStateChange) {
         this.ctx.removeEventListener?.('statechange', this._onCtxStateChange);

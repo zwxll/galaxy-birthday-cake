@@ -63,45 +63,43 @@ async function start() {
     !experience?.introCompleted || Boolean(controls?.openingPlaying) || experience?.photoFireworks?.playing
   );
   const sound = new SoundEngine();
-  let introGrowPlayed = false;
-  const maybePlayTreeGrow = () => {
-    if (!experience) return;
-    if (!introGrowPlayed && experience.introProgress < 0.70 && sound.playTreeGrow(experience.introProgress)) {
-      introGrowPlayed = true;
-    }
-  };
 
-  // 页面脚本一启动即第一时间尝试解锁播放（不等 WebGL/粒子构建完成）
-  const unlockEvents = ['pointerdown', 'pointerup', 'touchstart', 'click', 'keydown'];
+  // 等待蛋糕粒子首帧开始渲染后再起播音乐；同时在 iOS / 移动端监听 touchend 等手势解锁
+  let particlesReady = false;
+  let gestureUnlockedPending = false;
+  const unlockEvents = ['touchend', 'click', 'pointerup', 'pointerdown', 'touchstart', 'keydown'];
   const cleanupUnlockListeners = () => {
     for (const evt of unlockEvents) {
       window.removeEventListener(evt, tryUnlockAudio, { capture: true });
     }
   };
-  const unlockAndGrow = () => {
+  const unlockMusic = ({ fromGesture = false } = {}) => {
     if (!sound.enabled) return Promise.resolve(false);
     if (sound.isPlaying) {
       cleanupUnlockListeners();
       return Promise.resolve(true);
     }
-    return sound.unlock().then((ok) => {
-      if (ok) {
-        cleanupUnlockListeners();
-        maybePlayTreeGrow();
-      }
+    return sound.unlock({ fromGesture }).then((ok) => {
+      if (ok) cleanupUnlockListeners();
       return ok;
     });
   };
   const tryUnlockAudio = (e) => {
     if (e.target?.closest?.('#btn-sound, #btn-music-next')) return;
-    unlockAndGrow();
+    if (!particlesReady) {
+      gestureUnlockedPending = true;
+      return;
+    }
+    unlockMusic({ fromGesture: true });
   };
   for (const evt of unlockEvents) {
     window.addEventListener(evt, tryUnlockAudio, { capture: true, passive: true });
   }
-  document.addEventListener('WeixinJSBridgeReady', unlockAndGrow, { once: true });
+  document.addEventListener('WeixinJSBridgeReady', () => {
+    if (!particlesReady) gestureUnlockedPending = true;
+    else unlockMusic({ fromGesture: true });
+  }, { once: true });
   document.addEventListener('visibilitychange', () => sound.setPageHidden(document.hidden));
-  const initialUnlockPromise = unlockAndGrow();
 
   const photoStore = sharedTree ? null : new PhotoStore();
 
@@ -109,14 +107,19 @@ async function start() {
     onStatus: (info) => controls?.updateStatus(info),
     onError: (msg) => showFatalError(msg),
     onSpark: (_point, ndcX = 0) => sound.playSpark(ndcX * 0.65),
-    onCrownBurst: () => sound.playBlessingChime(),
+    onFirstFrame: () => {
+      particlesReady = true;
+      unlockMusic({ fromGesture: gestureUnlockedPending }).then((ok) => {
+        if (!ok && sound.enabled && !sound.isPlaying) {
+          controls?.showAutoplayPrompt();
+        }
+      });
+    },
     onFireworkSound: (type, detail) => sound.playFireworkEvent(type, detail),
     onIntroStart: () => {
-      introGrowPlayed = false;
       document.body.classList.add('intro-pending');
       controls?.cancelIntroPoetry();
       syncPlayback();
-      maybePlayTreeGrow();
     },
     onIntroReveal: () => document.body.classList.remove('intro-pending'),
     onIntroComplete: () => {
@@ -173,20 +176,9 @@ async function start() {
     photoStore,
     sharedTree,
     sound,
-    onSoundChange: (playing) => {
-      if (playing) maybePlayTreeGrow();
-    },
     onOpeningPlaybackChange: syncPlayback,
   });
 
-  initialUnlockPromise.then((ok) => {
-    if (ok) {
-      cleanupUnlockListeners();
-      maybePlayTreeGrow();
-    } else if (sound.enabled && !sound.isPlaying) {
-      controls?.showAutoplayPrompt();
-    }
-  });
   landscape = setupMobileLandscape(
     document.getElementById('btn-landscape'),
     document.getElementById('btn-toolbar-landscape'),
