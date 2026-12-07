@@ -90,6 +90,9 @@ export class Experience {
     this.onFocusChange = options.onFocusChange || (() => {});
     this.onReticleUpdate = options.onReticleUpdate || (() => {});
     this.onPhotoFireworksChange = options.onPhotoFireworksChange || (() => {});
+    this.onCrownBurst = options.onCrownBurst || (() => {});
+    this.onFireworkSound = options.onFireworkSound || (() => {});
+    this.onCountdownTick = options.onCountdownTick || (() => {});
     this.playFireworksWithoutPhotos = options.playFireworksWithoutPhotos || (complete => complete());
 
     this.mobile =
@@ -122,6 +125,7 @@ export class Experience {
     this._reticleVisible = false;
     this.scatterFactor = 0;
     this.countdownElapsed = null;
+    this._lastCountdownDigit = null;
     this.fireworkCountdown = false;
     this.autoRotate = true;
 
@@ -218,7 +222,7 @@ export class Experience {
         this.cancelCountdown();
       }
       this.onPhotoFireworksChange(playing, failed);
-    }, undefined, this.playFireworksWithoutPhotos);
+    }, undefined, this.playFireworksWithoutPhotos, (kind, payload) => this.onFireworkSound?.(kind, payload));
 
     this.scene.add(this.treeParticles.group);
     this.scene.add(this.ribbonMesh.mesh);
@@ -375,7 +379,9 @@ export class Experience {
     if (this.mode !== 'TREE') return;
     this.treeParticles.prepareCountdown();
     this.countdownElapsed = 0;
+    this._lastCountdownDigit = 3;
     this.countdownReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.onCountdownTick?.(3);
   }
 
   startPhotoFireworks() {
@@ -388,6 +394,7 @@ export class Experience {
 
   cancelCountdown() {
     this.countdownElapsed = null;
+    this._lastCountdownDigit = null;
     this.fireworkCountdown = false;
   }
 
@@ -398,6 +405,13 @@ export class Experience {
       return;
     }
     this.countdownElapsed += dt;
+    if (this.countdownElapsed < 3) {
+      const digit = 3 - Math.floor(Math.min(2.999, this.countdownElapsed));
+      if (digit !== this._lastCountdownDigit) {
+        this._lastCountdownDigit = digit;
+        this.onCountdownTick?.(digit);
+      }
+    }
     const end = this.photoFireworks.hasPhotos ? 3 : FIREWORK_COUNTDOWN_END;
     if (this.countdownElapsed >= end) this.cancelCountdown();
   }
@@ -547,7 +561,7 @@ export class Experience {
 
     this.sparkBurst.trigger(this._hitPoint, this.targetTheme.sparkColors);
     this.treeParticles.triggerPulse(this._hitPoint);
-    this.onSpark(this._hitPoint);
+    this.onSpark(this._hitPoint, this._ndc.x);
   }
 
   applyHandInput(hand, dt) {
@@ -978,6 +992,7 @@ export class Experience {
           this.introStarBurstDone = true;
           this.sparkBurst.trigger(this._crownVec, this.targetTheme.sparkColors);
           this.treeParticles.triggerPulse(this._crownVec);
+          this.onCrownBurst?.();
         }
         if (!this.introUiRevealed && this.introProgress >= 0.72) {
           this.introUiRevealed = true;

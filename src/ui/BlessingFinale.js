@@ -1,8 +1,11 @@
-const BURST_SECONDS = 1.70;
+const BURST_SECONDS = 2.25;
 const TEXT_SECONDS = 4.0;
 const CENTER_BURST_START = 2.36;
+const LAUNCH_WINDOW = 0.56;
 const GOLD = '#ffd082';
 const IVORY = '#fff7e2';
+
+const SHELL_STYLES = ['chrysanthemum', 'willow', 'doubleRing', 'crackle', 'palm'];
 
 const unit = (value) => Math.max(0, Math.min(1, value));
 const easeOut = (value) => 1 - (1 - unit(value)) ** 3;
@@ -15,8 +18,8 @@ function sparkSprite(color) {
   const glow = ctx.createRadialGradient(24, 24, 0, 24, 24, 24);
   glow.addColorStop(0, '#fff');
   glow.addColorStop(0.10, IVORY);
-  glow.addColorStop(0.23, color);
-  glow.addColorStop(0.43, color + '38');
+  glow.addColorStop(0.24, color);
+  glow.addColorStop(0.46, color + '38');
   glow.addColorStop(1, color + '00');
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, 48, 48);
@@ -109,24 +112,66 @@ function layoutText(sender, message, width, height) {
   return labels;
 }
 
-function makeBurst(x, y, start, color, sprite, scale, outer = 104) {
-  const inner = Math.round(outer * 0.52);
-  const sparks = Array.from({ length: outer + inner }, (_, i) => {
-    const core = i >= outer;
-    const count = core ? inner : outer;
-    const angle = ((i % outer) + Math.random()) * (2 * Math.PI / count);
+function makeBurst(x, y, start, color, sprite, scale, outer = 104, { style = 'chrysanthemum', coreSprite = sprite } = {}) {
+  const isPalm = style === 'palm';
+  const effectiveOuter = isPalm ? Math.round(outer * 0.55) : outer;
+  const inner = style === 'doubleRing' ? Math.round(effectiveOuter * 0.66) : Math.round(effectiveOuter * 0.52);
+  const total = effectiveOuter + inner;
+  const sparks = Array.from({ length: total }, (_, i) => {
+    const core = i >= effectiveOuter;
+    const count = core ? inner : effectiveOuter;
+    const localIdx = core ? i - effectiveOuter : i;
     const seed = Math.random();
-    const speed = core ? 0.27 + seed * 0.44 : 0.75 + seed * 0.35;
+    const angle = (localIdx + (isPalm ? 0.35 : 0.9) * seed) * (2 * Math.PI / count);
+
+    // 3D spherical projection latitude: equatorial band keeps full radius, polar band adds depth
+    const u = ((localIdx * 0.61803398875) % 1) * 2 - 1;
+    const zWeight = style === 'doubleRing' ? 0.32 : 0.68;
+    const z = u * zWeight;
+    const planar = Math.sqrt(Math.max(0.18, 1 - z * z));
+
+    let speed;
+    if (style === 'doubleRing') {
+      speed = core ? 0.44 + seed * 0.08 : 0.86 + seed * 0.14;
+    } else if (style === 'willow' || style === 'brocade') {
+      speed = core ? 0.30 + seed * 0.34 : 0.72 + seed * 0.36;
+    } else if (style === 'palm') {
+      speed = core ? 0.35 + seed * 0.30 : 0.84 + seed * 0.28;
+    } else {
+      speed = core ? 0.27 + seed * 0.44 : 0.78 + seed * 0.34;
+    }
+
+    const lifeBase = style === 'willow' || style === 'brocade' ? 1.25 : 0.92;
+    const crackleAt = (style === 'crackle' || style === 'brocade') && seed > 0.42
+      ? 0.52 + ((localIdx % 11) / 11) * 0.62
+      : 0;
+
     return {
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed,
-      life: 0.80 + Math.random() * (BURST_SECONDS - 0.80),
-      size: core ? 2.5 + seed * 2.5 : 4 + seed * 3.5,
+      vx: Math.cos(angle) * speed * planar,
+      vy: Math.sin(angle) * speed * (planar * 0.94 + Math.abs(z) * 0.08) - z * 0.12,
+      z,
+      life: lifeBase + seed * (BURST_SECONDS - lifeBase),
+      size: isPalm
+        ? (core ? 3.0 + seed * 2.0 : 5.0 + seed * 3.2)
+        : (core ? 2.4 + seed * 2.4 : 3.8 + seed * 3.4),
       seed,
       core,
+      crackleAt,
     };
   });
-  return { x, y, start, color, sprite, scale, sparks };
+  return {
+    x,
+    y,
+    start,
+    color,
+    sprite,
+    coreSprite,
+    scale,
+    style,
+    sparks,
+    launchSounded: false,
+    burstSounded: false,
+  };
 }
 
 function makeSideBursts(palette, compact) {
@@ -139,34 +184,38 @@ function makeSideBursts(palette, compact) {
     const y = 0.19 + 0.37 * tier;
     const start = 0.48 + 0.5 * index;
     const [color, sprite] = palette[(index * 3 + Math.floor(index / 4)) % palette.length];
+    const [, coreSprite] = palette[(index * 3 + 1) % palette.length];
+    const style = SHELL_STYLES[index % SHELL_STYLES.length];
     const radius = (compact ? 0.72 : 0.86) + 0.31 * tier;
-    return makeBurst(x, y, start, color, sprite, radius, compact ? 42 : 62);
+    return makeBurst(x, y, start, color, sprite, radius, compact ? 48 : 72, { style, coreSprite });
   });
 }
 
 const burstRadius = (burst, width, height) => Math.min(width * 0.46, height * 0.34, 325) * burst.scale;
-const burstTravel = (radius, age) => (1 - Math.exp(-Math.max(0, age) * 3.1)) * radius;
+const burstTravel = (radius, age, drag = 3.1) => (1 - Math.exp(-Math.max(0, age) * drag)) * radius;
 
 function drawLaunch(ctx, age, x, y, height, color, sprite) {
-  const travel = easeOut(1 + age / 0.56);
+  const travel = easeOut(1 + age / LAUNCH_WINDOW);
   const rise = Math.min(height * 0.38, 285);
-  const head = y + (1 - travel) * rise;
+  const headX = x - 11 * (1 - travel) + Math.sin(travel * 9) * 3.5 * (1 - travel);
+  const headY = y + (1 - travel) * rise;
   ctx.strokeStyle = color;
-  ctx.lineWidth = 1.35;
-  ctx.globalAlpha = 0.8 * travel;
+  ctx.lineWidth = 1.6;
+  ctx.globalAlpha = 0.85 * travel;
   ctx.beginPath();
-  ctx.moveTo(x - 11 * (1 - travel), head);
-  ctx.lineTo(x - 14 * (1 - travel), head + 20 * travel);
+  ctx.moveTo(headX, headY);
+  ctx.lineTo(x - 16 * (1 - travel), headY + 26 * travel);
   ctx.stroke();
-  for (let i = 4; i >= 0; i--) {
-    ctx.globalAlpha = (1 - i * 0.18) * travel;
-    paintSpark(ctx, sprite, x - 11 * (1 - travel), head + i * 5, 7 - i * 0.8);
+  for (let i = 5; i >= 0; i--) {
+    ctx.globalAlpha = (1 - i * 0.16) * travel;
+    const jitter = (i % 2 ? 1.5 : -1.5) * i * 0.35;
+    paintSpark(ctx, sprite, headX + jitter - i * 0.5, headY + i * 5.2, 6.5 - i * 0.75);
   }
 }
 
-function drawBurst(ctx, burst, time, width, height, radius = burstRadius(burst, width, height)) {
+function drawBurst(ctx, burst, time, width, height, radius = burstRadius(burst, width, height), ivorySprite = burst.sprite) {
   const age = time - burst.start;
-  if (age < -0.56 || age >= BURST_SECONDS) return;
+  if (age < -LAUNCH_WINDOW || age >= BURST_SECONDS) return;
   const x = burst.x * width;
   const y = burst.y * height;
   ctx.strokeStyle = burst.color;
@@ -176,30 +225,87 @@ function drawBurst(ctx, burst, time, width, height, radius = burstRadius(burst, 
     return;
   }
 
-  const travel = burstTravel(radius, age);
-  const tail = burstTravel(radius, age - 0.11);
-  const fall = age * age * 44;
+  const isWillow = burst.style === 'willow' || burst.style === 'brocade';
+  const drag = isWillow ? 2.45 : burst.style === 'palm' ? 2.7 : 3.15;
+  const gravity = isWillow ? 68 : burst.style === 'palm' ? 52 : 44;
+  const tailLag = isWillow ? 0.22 : burst.style === 'palm' ? 0.18 : 0.13;
+
+  // Atmospheric night-sky flash illumination around explosion center
+  const skyFlash = Math.exp(-age * 5.2);
+  if (skyFlash > 0.03) {
+    const glowR = radius * 0.95;
+    const skyGlow = ctx.createRadialGradient(x, y, 0, x, y, glowR);
+    skyGlow.addColorStop(0, burst.color);
+    skyGlow.addColorStop(0.35, burst.color + '44');
+    skyGlow.addColorStop(1, burst.color + '00');
+    ctx.globalAlpha = skyFlash * 0.24;
+    ctx.fillStyle = skyGlow;
+    ctx.fillRect(x - glowR, y - glowR, glowR * 2, glowR * 2);
+  }
+
+  // Initial hot center flash (ONLY paintSpark call allowed to have radius >= 20 / diameter >= 40)
   const bloom = 1 - unit(age / 0.21);
   if (bloom > 0) {
-    ctx.globalAlpha = bloom * 0.9;
+    ctx.globalAlpha = bloom * 0.92;
     paintSpark(ctx, burst.sprite, x, y, 20 + 42 * (1 - bloom));
   }
+
+  const travel = burstTravel(radius, age, drag);
+  const t1 = burstTravel(radius, age - tailLag * 0.33, drag);
+  const t2 = burstTravel(radius, age - tailLag * 0.66, drag);
+  const t3 = burstTravel(radius, age - tailLag, drag);
+
+  const fall = age * age * gravity;
+  const fall1 = Math.max(0, age - tailLag * 0.33) ** 2 * gravity;
+  const fall2 = Math.max(0, age - tailLag * 0.66) ** 2 * gravity;
+  const fall3 = Math.max(0, age - tailLag) ** 2 * gravity;
+  const hotMix = Math.exp(-age * 5.5);
+
+  ctx.strokeStyle = burst.color;
+  ctx.lineWidth = burst.style === 'palm' ? 2.0 : isWillow ? 1.55 : 1.35;
+
   for (const spark of burst.sparks) {
     if (age >= spark.life) continue;
     const px = x + spark.vx * travel;
     const py = y + spark.vy * travel + fall;
-    const brightness = unit((spark.life - age) / 0.53)
-      * (0.74 + 0.26 * Math.cos(spark.seed * 32 + age * 24));
-    ctx.globalAlpha = brightness * 0.53;
+    const fade = unit((spark.life - age) / 0.56);
+    const shimmer = isWillow
+      ? 0.62 + 0.38 * Math.cos(spark.seed * 48 + age * 28)
+      : 0.74 + 0.26 * Math.cos(spark.seed * 32 + age * 24);
+    const brightness = fade * shimmer;
+
+    ctx.globalAlpha = brightness * (isWillow ? 0.65 : 0.54);
     ctx.beginPath();
-    ctx.moveTo(x + spark.vx * tail, y + spark.vy * tail + fall - age * 9);
+    ctx.moveTo(x + spark.vx * t3, y + spark.vy * t3 + fall3);
+    ctx.lineTo(x + spark.vx * t2, y + spark.vy * t2 + fall2);
+    ctx.lineTo(x + spark.vx * t1, y + spark.vy * t1 + fall1);
     ctx.lineTo(px, py);
     ctx.stroke();
+
+    const activeSprite = spark.core && burst.style === 'doubleRing'
+      ? burst.coreSprite
+      : hotMix > 0.45 && spark.seed > 0.35
+        ? ivorySprite
+        : burst.sprite;
     ctx.globalAlpha = brightness;
-    paintSpark(ctx, burst.sprite, px, py, spark.size);
-    if (spark.core && spark.seed > 0.65 && age > 0.27) {
-      ctx.globalAlpha = brightness * 0.70;
+    paintSpark(ctx, activeSprite, px, py, Math.min(13, spark.size));
+
+    if (spark.core && spark.seed > 0.62 && age > 0.27) {
+      ctx.globalAlpha = brightness * 0.68;
       paintSpark(ctx, burst.sprite, px + spark.vx * 8, py + 9 + age * 10, 2.8);
+    }
+
+    // Delayed secondary crackle micro-flashes for crackle & brocade shells
+    if (spark.crackleAt > 0 && age >= spark.crackleAt && age <= spark.crackleAt + 0.22) {
+      const cAge = (age - spark.crackleAt) / 0.22;
+      const cAlpha = (1 - cAge) * fade;
+      if (cAlpha > 0.05) {
+        const spread = 4 + cAge * 11;
+        const a1 = spark.seed * Math.PI * 2;
+        ctx.globalAlpha = cAlpha * 0.9;
+        paintSpark(ctx, ivorySprite, px + Math.cos(a1) * spread, py + Math.sin(a1) * spread, 4.2 * (1 - cAge * 0.5));
+        paintSpark(ctx, ivorySprite, px - Math.cos(a1) * spread * 0.8, py + Math.sin(a1 + 1.9) * spread * 0.8, 3.4 * (1 - cAge * 0.5));
+      }
     }
   }
 }
@@ -226,9 +332,10 @@ function drawBlessing(ctx, labels, width, age, alpha, reduced, theme, sprite) {
 }
 
 export class BlessingFinale {
-  constructor(canvas, getTheme) {
+  constructor(canvas, getTheme, onSound = () => {}) {
     this.canvas = canvas;
     this.getTheme = getTheme;
+    this.onSound = typeof onSound === 'function' ? onSound : () => {};
     this.frame = 0;
   }
 
@@ -236,6 +343,20 @@ export class BlessingFinale {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.canvas.hidden = true;
+  }
+
+  _syncBurstAudio(burst, elapsed, big = false) {
+    const age = elapsed - burst.start;
+    if (age < -LAUNCH_WINDOW || age >= BURST_SECONDS) return;
+    const pan = Math.max(-0.75, Math.min(0.75, (burst.x - 0.5) * 1.5));
+    if (!burst.launchSounded) {
+      burst.launchSounded = true;
+      this.onSound('launch', { pan, big });
+    }
+    if (!burst.burstSounded && age >= 0) {
+      burst.burstSounded = true;
+      this.onSound('burst', { pan, big });
+    }
   }
 
   play(blessing, complete, { standalone = false } = {}) {
@@ -252,6 +373,8 @@ export class BlessingFinale {
     this.canvas.hidden = false;
 
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const ivorySprite = sparkSprite(IVORY);
     const amber = sparkSprite('#ffb54b');
     const rose = sparkSprite('#ff826f');
     const blue = sparkSprite('#a2bbff');
@@ -260,21 +383,23 @@ export class BlessingFinale {
       [['#ffc877', amber], ['#ffad92', rose], ['#b9caff', blue], ['#f2bdff', pearl]],
       (this.canvas.clientWidth || window.innerWidth) <= 820
     ) : [
-      makeBurst(0.17, 0.25, 0.54, '#ffc877', amber, 1.03),
-      makeBurst(0.80, 0.21, 0.72, '#b9caff', blue, 0.94),
-      makeBurst(0.31, 0.40, 0.94, '#ffad92', rose, 0.85),
-      makeBurst(0.71, 0.43, 1.14, GOLD, amber, 1.06),
-      makeBurst(0.105, 0.51, 1.47, '#b9caff', blue, 0.69),
-      makeBurst(0.89, 0.55, 1.67, '#f2bdff', pearl, 0.81),
+      makeBurst(0.17, 0.25, 0.54, '#ffc877', amber, 1.03, 92, { style: 'chrysanthemum', coreSprite: rose }),
+      makeBurst(0.80, 0.21, 0.72, '#b9caff', blue, 0.94, 88, { style: 'willow', coreSprite: amber }),
+      makeBurst(0.31, 0.40, 0.94, '#ffad92', rose, 0.85, 84, { style: 'doubleRing', coreSprite: blue }),
+      makeBurst(0.71, 0.43, 1.14, GOLD, amber, 1.06, 94, { style: 'crackle', coreSprite: ivorySprite }),
+      makeBurst(0.105, 0.51, 1.47, '#b9caff', blue, 0.69, 76, { style: 'palm', coreSprite: amber }),
+      makeBurst(0.89, 0.55, 1.67, '#f2bdff', pearl, 0.81, 84, { style: 'willow', coreSprite: rose }),
     ];
     const centerBurst = reduced ? null : makeBurst(
-      0.5, 0.49, standalone ? bursts.at(-1).start + 0.95 : CENTER_BURST_START, GOLD, amber, 1, 304
+      0.5, 0.49, standalone ? bursts.at(-1).start + 0.95 : CENTER_BURST_START, GOLD, amber, 1, 260,
+      { style: 'brocade', coreSprite: ivorySprite }
     );
     const textStart = centerBurst ? centerBurst.start + 0.30 : 0;
     let width = 0;
     let height = 0;
     let labels, previous, theme, letterSpark;
     let elapsed = 0;
+    let textChimed = false;
     const render = (now) => {
       if (previous !== undefined) elapsed += Math.min(0.12, (now - previous) / 1000);
       previous = now;
@@ -308,11 +433,19 @@ export class BlessingFinale {
       const age = elapsed - textStart;
       ctx.globalCompositeOperation = reduced ? 'source-over' : 'lighter';
       if (centerBurst) {
-        for (const burst of bursts) drawBurst(ctx, burst, elapsed, width, height);
+        for (const burst of bursts) {
+          this._syncBurstAudio(burst, elapsed, false);
+          drawBurst(ctx, burst, elapsed, width, height, undefined, ivorySprite);
+        }
         const radius = Math.min(width * 0.47, height * 0.59, 460);
-        drawBurst(ctx, centerBurst, elapsed, width, height, radius);
+        this._syncBurstAudio(centerBurst, elapsed, true);
+        drawBurst(ctx, centerBurst, elapsed, width, height, radius, ivorySprite);
       }
       if (age >= 0) {
+        if (!textChimed) {
+          textChimed = true;
+          this.onSound('chime');
+        }
         const ignition = reduced ? 1 : 0.48 + 0.52 * unit(age / 0.22);
         const alpha = ignition * unit((TEXT_SECONDS - age) / 1.05);
         drawBlessing(ctx, labels, width, age, alpha, reduced, theme, letterSpark);

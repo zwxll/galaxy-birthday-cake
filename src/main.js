@@ -5,6 +5,7 @@ import { Controls } from './ui/Controls.js';
 import { setupMobileLandscape } from './ui/MobileLandscape.js';
 import { PhotoStore } from './storage/PhotoStore.js';
 import { readTreeShare, treeShareUrl } from './storage/TreeShare.js';
+import { SoundEngine } from './audio/SoundEngine.js';
 
 const canvas = document.getElementById('scene');
 const errorOverlay = document.getElementById('webgl-error');
@@ -57,19 +58,65 @@ async function start() {
   }
   let controls = null;
   let landscape;
+  let experience = null;
   const syncPlayback = () => landscape?.setPlaying(
-    !experience.introCompleted || Boolean(controls?.openingPlaying) || experience.photoFireworks.playing
+    !experience?.introCompleted || Boolean(controls?.openingPlaying) || experience?.photoFireworks?.playing
   );
+  const sound = new SoundEngine();
+  let introGrowPlayed = false;
+  const maybePlayTreeGrow = () => {
+    if (!experience) return;
+    if (!introGrowPlayed && experience.introProgress < 0.70 && sound.playTreeGrow(experience.introProgress)) {
+      introGrowPlayed = true;
+    }
+  };
+
+  // 页面脚本一启动即第一时间尝试解锁播放（不等 WebGL/粒子构建完成）
+  const unlockEvents = ['pointerdown', 'pointerup', 'touchstart', 'click', 'keydown'];
+  const cleanupUnlockListeners = () => {
+    for (const evt of unlockEvents) {
+      window.removeEventListener(evt, tryUnlockAudio, { capture: true });
+    }
+  };
+  const unlockAndGrow = () => {
+    if (!sound.enabled) return Promise.resolve(false);
+    if (sound.isPlaying) {
+      cleanupUnlockListeners();
+      return Promise.resolve(true);
+    }
+    return sound.unlock().then((ok) => {
+      if (ok) {
+        cleanupUnlockListeners();
+        maybePlayTreeGrow();
+      }
+      return ok;
+    });
+  };
+  const tryUnlockAudio = (e) => {
+    if (e.target?.closest?.('#btn-sound, #btn-music-next')) return;
+    unlockAndGrow();
+  };
+  for (const evt of unlockEvents) {
+    window.addEventListener(evt, tryUnlockAudio, { capture: true, passive: true });
+  }
+  document.addEventListener('WeixinJSBridgeReady', unlockAndGrow, { once: true });
+  document.addEventListener('visibilitychange', () => sound.setPageHidden(document.hidden));
+  const initialUnlockPromise = unlockAndGrow();
 
   const photoStore = sharedTree ? null : new PhotoStore();
 
-  const experience = new Experience(canvas, {
+  experience = new Experience(canvas, {
     onStatus: (info) => controls?.updateStatus(info),
     onError: (msg) => showFatalError(msg),
+    onSpark: (_point, ndcX = 0) => sound.playSpark(ndcX * 0.65),
+    onCrownBurst: () => sound.playBlessingChime(),
+    onFireworkSound: (type, detail) => sound.playFireworkEvent(type, detail),
     onIntroStart: () => {
+      introGrowPlayed = false;
       document.body.classList.add('intro-pending');
       controls?.cancelIntroPoetry();
       syncPlayback();
+      maybePlayTreeGrow();
     },
     onIntroReveal: () => document.body.classList.remove('intro-pending'),
     onIntroComplete: () => {
@@ -77,7 +124,10 @@ async function start() {
       syncPlayback();
       handController.schedulePreload();
     },
-    onFocusChange: () => controls?.syncModeUI(),
+    onFocusChange: (photoId) => {
+      controls?.syncModeUI();
+      if (photoId) sound.playSfx('flip');
+    },
     onReticleUpdate: (st) => controls?.updateReticle(st),
     onCanvasTap: () => landscape?.toggleControls(),
     onPhotoFireworksChange: (playing, failed) => {
@@ -99,6 +149,7 @@ async function start() {
       if (experience.mode !== mode) {
         experience.setMode(mode);
         controls?.syncModeUI();
+        sound.playSfx(mode === 'SCATTER' ? 'explode' : 'gather');
       }
     },
     hasPhotos: () =>
@@ -116,7 +167,26 @@ async function start() {
     },
   });
 
-  controls = new Controls({ experience, handController, photoStore, sharedTree, onOpeningPlaybackChange: syncPlayback });
+  controls = new Controls({
+    experience,
+    handController,
+    photoStore,
+    sharedTree,
+    sound,
+    onSoundChange: (playing) => {
+      if (playing) maybePlayTreeGrow();
+    },
+    onOpeningPlaybackChange: syncPlayback,
+  });
+
+  initialUnlockPromise.then((ok) => {
+    if (ok) {
+      cleanupUnlockListeners();
+      maybePlayTreeGrow();
+    } else if (sound.enabled && !sound.isPlaying) {
+      controls?.showAutoplayPrompt();
+    }
+  });
   landscape = setupMobileLandscape(
     document.getElementById('btn-landscape'),
     document.getElementById('btn-toolbar-landscape'),

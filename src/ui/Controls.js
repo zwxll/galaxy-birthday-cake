@@ -20,10 +20,12 @@ const DEFAULT_BLESSING = {
 };
 
 export class Controls {
-  constructor({ experience, handController, photoStore, sharedTree, onOpeningPlaybackChange }) {
+  constructor({ experience, handController, photoStore, sharedTree, sound = null, onSoundChange = null, onOpeningPlaybackChange }) {
     this.experience = experience;
     this.handController = handController;
     this.photoStore = photoStore;
+    this.sound = sound;
+    this.onSoundChange = onSoundChange;
     this.shared = Boolean(sharedTree);
     this.openingPlaying = false;
     this.onOpeningPlaybackChange = onOpeningPlaybackChange;
@@ -33,6 +35,8 @@ export class Controls {
     this.btnReplay = document.getElementById('btn-replay');
     this.btnMode = document.getElementById('btn-mode');
     this.btnPhotoFireworks = document.getElementById('btn-photo-fireworks');
+    this.btnSound = document.getElementById('btn-sound');
+    this.btnMusicNext = document.getElementById('btn-music-next');
     this.modeLabel = document.getElementById('mode-label');
     this.themeGroup = document.getElementById('theme-group');
     this.selectQuality = document.getElementById('select-quality');
@@ -77,7 +81,8 @@ export class Controls {
     this.poetryRunId = 0;
     this.finale = new BlessingFinale(
       document.getElementById('blessing-finale'),
-      () => this.experience.targetTheme
+      () => this.experience.targetTheme,
+      (type, detail) => this.sound?.playFireworkEvent(type, detail)
     );
     this.plainFireworksActive = false;
     this._fontPreloadKey = '';
@@ -109,6 +114,8 @@ export class Controls {
     this.applyThemeUI(this.experience.themeId);
     this.syncRotateUI();
     this.syncModeUI();
+    this.syncSoundUI();
+    this.sound?.setOnChange?.(() => this.syncSoundUI());
     if (sharedTree) {
       document.body.classList.add('shared-mode');
       this.experience.setTheme(sharedTree.themeId);
@@ -425,6 +432,7 @@ export class Controls {
       btn.addEventListener('click', () => {
         this.experience.setTheme(id);
         this.applyThemeUI(id);
+        this.sound?.playSfx('theme');
       });
       this.themeGroup.appendChild(btn);
       this.themeButtons.set(id, btn);
@@ -432,9 +440,12 @@ export class Controls {
   }
 
   _initHintText() {
-    const update = () => {
+    this._hintTipTimer = 0;
+    this._autoplayToastActive = false;
+    this._updateHintText = () => {
       this.viewportW = this.experience.canvas.clientWidth || window.innerWidth;
       this.viewportH = this.experience.canvas.clientHeight || window.innerHeight;
+      if (!this.hintEl || this.hintEl.classList.contains('is-toast')) return;
       const compact = this.experience.mobile || this.viewportW <= 820;
       if (compact) {
         this.hintEl.textContent = this.shared
@@ -445,8 +456,34 @@ export class Controls {
           '拖拽旋转 · 滚轮缩放 · 点击撒星光/照片 · G 抓照片 · Space 暂停 · X 星云';
       }
     };
-    update();
-    window.addEventListener('resize', update);
+    this._updateHintText();
+    window.addEventListener('resize', this._updateHintText);
+  }
+
+  _showToast(message, durationMs = 2600, { autoplay = false } = {}) {
+    if (!this.hintEl || !message) return;
+    clearTimeout(this._hintTipTimer);
+    this._autoplayToastActive = autoplay;
+    this.hintEl.textContent = message;
+    this.hintEl.classList.add('is-toast');
+    this._hintTipTimer = setTimeout(() => {
+      this._autoplayToastActive = false;
+      this.hintEl.classList.remove('is-toast');
+      this._updateHintText?.();
+    }, durationMs);
+  }
+
+  showAutoplayPrompt() {
+    if (!this.sound?.enabled || this.sound?.isPlaying) return;
+    this._showToast('轻点任意位置开启《生日快乐》音乐', 4800, { autoplay: true });
+  }
+
+  _clearAutoplayPrompt() {
+    if (!this._autoplayToastActive || !this.hintEl) return;
+    clearTimeout(this._hintTipTimer);
+    this._autoplayToastActive = false;
+    this.hintEl.classList.remove('is-toast');
+    this._updateHintText?.();
   }
 
   applyThemeUI(themeId) {
@@ -494,6 +531,30 @@ export class Controls {
     const fpsPart = fps ? ` · ${fps} FPS` : '';
     const timePart = ms !== undefined ? ` · ${ms} ms` : '';
     this.statusEl.textContent = `${count.toLocaleString()} 粒子 · ${theme} · ${modeText}${fpsPart}${timePart}`;
+  }
+
+  syncSoundUI() {
+    const enabled = Boolean(this.sound?.enabled);
+    const playing = Boolean(this.sound?.isPlaying);
+    const ready = enabled && !playing;
+    const trackName = this.sound?.currentTrack?.name || '';
+    if (playing || !enabled) this._clearAutoplayPrompt?.();
+    if (this.btnSound) {
+      this.btnSound.classList.toggle('active', playing);
+      this.btnSound.classList.toggle('is-ready', ready);
+      this.btnSound.setAttribute('aria-pressed', String(enabled));
+      this.btnSound.setAttribute('aria-label', enabled ? '关闭音乐与音效' : '开启音乐与音效');
+      this.btnSound.title = `${enabled ? '关闭' : '开启'}音乐与音效${trackName ? ` · ${trackName}` : ''} (M)`;
+    }
+    if (this.btnMusicNext && trackName) {
+      this.btnMusicNext.title = `切换内置曲目：${trackName} (N)`;
+    }
+    this.onSoundChange?.(playing);
+  }
+
+  async _switchTrack() {
+    const track = await this.sound?.nextTrack();
+    if (track?.name) this._showToast(`正在播放：${track.name}`);
   }
 
   syncPhotoFireworksUI(playing, failed) {
@@ -777,6 +838,7 @@ export class Controls {
       const nextMode = this.experience.mode === 'TREE' ? 'SCATTER' : 'TREE';
       this.experience.setMode(nextMode);
       this.syncModeUI();
+      this.sound?.playSfx(nextMode === 'SCATTER' ? 'explode' : 'gather');
     });
     this.btnPhotoFireworks.addEventListener('click', () => {
       if (this.experience.photoFireworks.playing) {
@@ -785,6 +847,8 @@ export class Controls {
       }
       this.startFireworks();
     });
+    this.btnSound?.addEventListener('click', () => this.sound?.toggle());
+    this.btnMusicNext?.addEventListener('click', () => this._switchTrack());
 
     this.selectQuality.addEventListener('change', (e) => {
       this.experience.setQuality(e.target.value);
@@ -949,14 +1013,20 @@ export class Controls {
         this.experience.setAutoRotate(!this.experience.autoRotate);
         this.syncRotateUI();
       } else if (k === 'x' || k === '2') {
-        this.experience.setMode(this.experience.mode === 'TREE' ? 'SCATTER' : 'TREE');
+        const nextMode = this.experience.mode === 'TREE' ? 'SCATTER' : 'TREE';
+        this.experience.setMode(nextMode);
         this.syncModeUI();
+        this.sound?.playSfx(nextMode === 'SCATTER' ? 'explode' : 'gather');
       } else if (k === 't' || k === '1') {
+        const prevMode = this.experience.mode;
         this.experience.setMode('TREE');
         this.syncModeUI();
+        if (prevMode !== 'TREE') this.sound?.playSfx('gather');
       } else if (k === 'r') {
+        const prevMode = this.experience.mode;
         this.experience.resetView();
         this.syncModeUI();
+        if (prevMode !== 'TREE') this.sound?.playSfx('gather');
       } else if (k === 'i') {
         this.experience.replayIntro();
         this.syncModeUI();
@@ -971,6 +1041,10 @@ export class Controls {
         this._toggleFullscreen();
       } else if (k === 'h') {
         this.setToolbarHidden(!this.toolbarHidden);
+      } else if (k === 'm') {
+        this.sound?.toggle();
+      } else if (k === 'n') {
+        this._switchTrack();
       }
     });
   }

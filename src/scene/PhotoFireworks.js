@@ -311,7 +311,14 @@ class PhotoFirework {
       texture.needsUpdate = true;
       this.detail.material.uniforms.u_image.value = texture;
     }
-    this.shot = { age: 0, aspect: cloud.aspect, cols: cloud.width, rows: cloud.height };
+    this.shot = {
+      age: 0,
+      aspect: cloud.aspect,
+      cols: cloud.width,
+      rows: cloud.height,
+      launchSounded: false,
+      burstSounded: false,
+    };
   }
 
   update(dt, width, height, accent, slot, slots, mobile) {
@@ -355,10 +362,11 @@ class PhotoFirework {
 }
 
 export class PhotoFireworks {
-  constructor(onChange = () => {}, decode = loadPhoto, playWithoutPhotos = complete => complete()) {
+  constructor(onChange = () => {}, decode = loadPhoto, playWithoutPhotos = complete => complete(), onSound = null) {
     this.onChange = onChange;
     this.decode = decode;
     this.playWithoutPhotos = playWithoutPhotos;
+    this.onSound = onSound;
     this.run = null;
     this.slots = [];
     this.scene = new THREE.Scene();
@@ -458,9 +466,17 @@ export class PhotoFireworks {
     const pending = mobile ? run.group?.photos : run.pending;
     run.launchDelay = Math.max(0, run.launchDelay - dt);
     if (pending?.length && run.launchDelay === 0) {
-      const firework = run.slots.find((effect) => !effect.shot);
-      if (firework) {
+      const fireworkSlot = run.slots.findIndex((effect) => !effect.shot);
+      if (fireworkSlot !== -1) {
+        const firework = run.slots[fireworkSlot];
         firework.start(pending.shift(), run.reducedMotion);
+        const launchBox = fireworkPhotoLayout(width, height, firework.shot.aspect, fireworkSlot, count, mobile);
+        const launchPan = Math.max(-0.75, Math.min(0.75, ((launchBox.x / Math.max(1, width)) - 0.5) * 1.5));
+        firework.shot.launchSounded = true;
+        this.onSound?.('launch', {
+          pan: launchPan,
+          big: count === 1,
+        });
         run.launchDelay = count > 1 ? STAGGER_SECONDS : 0;
         run.shown++;
       }
@@ -468,7 +484,19 @@ export class PhotoFireworks {
 
     let visible = false;
     for (const [slot, firework] of run.slots.entries()) {
-      if (firework.update(dt, width, height, accent, slot, count, mobile)) visible = true;
+      const shotRef = firework.shot;
+      if (firework.update(dt, width, height, accent, slot, count, mobile)) {
+        visible = true;
+        if (shotRef && !shotRef.burstSounded && shotRef.age >= LAUNCH_SECONDS) {
+          shotRef.burstSounded = true;
+          const burstBox = fireworkPhotoLayout(width, height, shotRef.aspect, slot, count, mobile);
+          const burstPan = Math.max(-0.75, Math.min(0.75, ((burstBox.x / Math.max(1, width)) - 0.5) * 1.5));
+          this.onSound?.('burst', {
+            pan: burstPan,
+            big: count === 1,
+          });
+        }
+      }
     }
     if (!visible && run.group && !run.group.photos.length) run.group = null;
     this.scene.visible = visible;
