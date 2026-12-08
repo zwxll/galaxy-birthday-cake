@@ -54,6 +54,13 @@ uniform float u_aspect;
 uniform vec3 u_skyBase;
 uniform vec3 u_skyGlow;
 uniform vec3 u_floorHaze;
+uniform vec3 u_auroraA;
+uniform vec3 u_auroraB;
+uniform vec3 u_nebulaA;
+uniform vec3 u_nebulaB;
+uniform float u_scatter;
+uniform float u_yaw;
+uniform float u_intro;
 uniform float u_time;
 varying vec2 vUv;
 
@@ -69,6 +76,56 @@ void main() {
   float haze = exp(-((floorCloud.x * floorCloud.x) / 0.21 + (floorCloud.y * floorCloud.y) / 0.045));
   sky += u_floorHaze * haze;
 
+  float introMix = 0.35 + 0.65 * smoothstep(0.0, 0.55, u_intro);
+
+  // 1. 极光弧幕（竖直光线褶皱 + 上升消散羽化 + 视角微视差）
+  float ax = uv.x + u_yaw * 0.14;
+  float arcY1 = 0.06 + 0.11 * sin(ax * 2.3 + u_time * 0.22) + 0.045 * cos(ax * 4.7 - u_time * 0.15);
+  float arcY2 = 0.18 + 0.09 * cos(ax * 1.9 - u_time * 0.19) + 0.040 * sin(ax * 3.8 + u_time * 0.12);
+
+  float d1 = uv.y - arcY1;
+  float band1 = exp(-pow(max(0.0, -d1) * 15.0, 2.0)) * exp(-max(0.0, d1) * 4.4);
+  float d2 = uv.y - arcY2;
+  float band2 = exp(-pow(max(0.0, -d2) * 13.0, 2.0)) * exp(-max(0.0, d2) * 4.0);
+
+  float rays1 = 0.55 + 0.45 * sin(ax * 26.0 + sin(ax * 6.0 + u_time * 0.35) * 2.2 + u_time * 0.55);
+  float rays2 = 0.55 + 0.45 * cos(ax * 19.0 - cos(ax * 5.0 - u_time * 0.28) * 2.0 - u_time * 0.42);
+  float horizonMask = smoothstep(-0.34, -0.02, uv.y) * (1.0 - smoothstep(0.32, 0.56, uv.y));
+  float wideMask = exp(-uv.x * uv.x * 0.72);
+  float ridgeGlow = exp(-abs(d1) * 28.0) * 0.42;
+
+  vec3 aurora = (u_auroraA * (band1 * rays1 * 0.85 + ridgeGlow) + u_auroraB * band2 * rays2 * 0.72)
+              * horizonMask * wideMask * (1.0 - 0.25 * u_scatter);
+  sky += aurora * introMix;
+
+  // 2. 透视星云旋臂地板与双光环（蛋糕聚合态显著，星云散开时柔和淡出）
+  float treeMask = 1.0 - smoothstep(0.05, 0.72, u_scatter);
+  if (treeMask > 0.005) {
+    vec2 fp = vec2(uv.x, (uv.y + 0.36) * 3.35);
+    float r = length(fp);
+    float ang = atan(fp.y, fp.x);
+    float swirl = ang - log(max(r, 0.06)) * 2.05 + u_time * 0.08 - u_yaw * 0.45;
+
+    float armMajor = pow(0.5 + 0.5 * cos(swirl * 2.0), 1.9);
+    float armFine = pow(0.5 + 0.5 * cos(swirl * 5.0 + r * 3.8), 2.3);
+    float discMask = exp(-r * r * 0.92) * smoothstep(0.03, 0.20, r);
+    float sideBlend = smoothstep(-0.36, 0.40, fp.x + sin(swirl) * 0.15);
+    vec3 nebulaCol = mix(u_nebulaA, u_nebulaB, sideBlend);
+    vec3 floorSwirl = nebulaCol * (armMajor * 0.92 + armFine * 0.40 + 0.16) * discMask;
+
+    float coreBloom = exp(-r * r * 8.5) * 0.34;
+    floorSwirl += mix(u_nebulaA, u_nebulaB, 0.5) * coreBloom;
+
+    float ring1 = exp(-pow((r - 0.27) * 58.0, 2.0));
+    float ring2 = exp(-pow((r - 0.335) * 48.0, 2.0));
+    vec3 ringTint = mix(u_auroraA, vec3(0.95, 0.92, 1.0), 0.48);
+    floorSwirl += ringTint * (ring1 * 0.38 + ring2 * 0.24);
+
+    float bottomClip = smoothstep(-0.54, -0.34, uv.y) * (1.0 - smoothstep(-0.12, 0.07, uv.y));
+    sky += floorSwirl * bottomClip * treeMask * introMix;
+  }
+
+  sky = sky / (1.0 + sky * 0.35);
   float vig = 1.0 - 0.24 * smoothstep(0.28, 1.32, length(uv));
   vec3 finalCol = (color + sky) * vig;
   float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy + fract(u_time * 13.7) * 64.0, vec2(0.06711056, 0.00583715))));
@@ -112,6 +169,10 @@ export class Experience {
       skyBase: new THREE.Vector3(...this.targetTheme.skyBase),
       skyGlow: new THREE.Vector3(...this.targetTheme.skyGlow),
       floorHaze: new THREE.Vector3(...this.targetTheme.floorHaze),
+      auroraA: new THREE.Vector3(...(this.targetTheme.auroraA || [0.06, 0.34, 0.32])),
+      auroraB: new THREE.Vector3(...(this.targetTheme.auroraB || [0.24, 0.14, 0.42])),
+      nebulaA: new THREE.Vector3(...(this.targetTheme.nebulaA || [0.42, 0.15, 0.32])),
+      nebulaB: new THREE.Vector3(...(this.targetTheme.nebulaB || [0.38, 0.25, 0.11])),
       ribbonColor: new THREE.Vector3(...this.targetTheme.ribbonColor),
     };
 
@@ -124,6 +185,11 @@ export class Experience {
     this.gesturePerformanceMode = false;
     this._handAim = new THREE.Vector2();
     this._reticleVisible = false;
+    this._handDetected = false;
+    this._handSmoothX = null;
+    this._handSmoothY = null;
+    this._handMovingX = false;
+    this._handMovingY = false;
     this.scatterFactor = 0;
     this.countdownElapsed = null;
     this._lastCountdownDigit = null;
@@ -270,6 +336,13 @@ export class Experience {
         u_skyBase: { value: new THREE.Vector3(...this.targetTheme.skyBase) },
         u_skyGlow: { value: new THREE.Vector3(...this.targetTheme.skyGlow) },
         u_floorHaze: { value: new THREE.Vector3(...this.targetTheme.floorHaze) },
+        u_auroraA: { value: new THREE.Vector3(...(this.targetTheme.auroraA || [0.06, 0.34, 0.32])) },
+        u_auroraB: { value: new THREE.Vector3(...(this.targetTheme.auroraB || [0.24, 0.14, 0.42])) },
+        u_nebulaA: { value: new THREE.Vector3(...(this.targetTheme.nebulaA || [0.42, 0.15, 0.32])) },
+        u_nebulaB: { value: new THREE.Vector3(...(this.targetTheme.nebulaB || [0.38, 0.25, 0.11])) },
+        u_scatter: { value: 0 },
+        u_yaw: { value: 0 },
+        u_intro: { value: 0 },
         u_time: { value: 0 },
       },
       vertexShader: QUAD_VS,
@@ -608,23 +681,64 @@ export class Experience {
       this.onReticleUpdate({ visible: false });
     }
 
-    if (!hand || !hand.detected) return;
-    // 瞄准和捏合期间暂停手势带动的镜头旋转与缩放。
-    if (this.mode === 'FOCUS' || hand.pinching || (showReticle && (hand.aimFrozen || this.hoveredPhotoId))) return;
-    const dead = 0.17;
-    const yawSpeed = 1.25;
-    const pitchSpeed = 0.78;
-    if (Math.abs(hand.x) > dead) {
-      const excess = Math.pow(Math.abs(hand.x) - dead, 1.12);
-      this.targetYaw -= Math.sign(hand.x) * excess * yawSpeed * dt;
+    if (!hand || !hand.detected) {
+      this._handDetected = false;
+      this._handSmoothX = null;
+      this._handSmoothY = null;
+      this._handMovingX = false;
+      this._handMovingY = false;
+      return;
     }
-    if (Math.abs(hand.y) > dead) {
-      const excess = Math.pow(Math.abs(hand.y) - dead, 1.12);
-      this.targetPitch = clamp(
-        this.targetPitch + Math.sign(hand.y) * excess * pitchSpeed * dt,
-        -0.08,
-        1.12
-      );
+    this._handDetected = true;
+    // 瞄准和捏合期间暂停手势带动的镜头旋转与缩放，并同步锚点避免松手跳变。
+    if (this.mode === 'FOCUS' || hand.pinching || (showReticle && (hand.aimFrozen || this.hoveredPhotoId))) {
+      this._handSmoothX = hand.x;
+      this._handSmoothY = hand.y;
+      this._handMovingX = false;
+      this._handMovingY = false;
+      return;
+    }
+    if (this._handSmoothX == null || this._handSmoothY == null) {
+      this._handSmoothX = hand.x;
+      this._handSmoothY = hand.y;
+      this._handMovingX = false;
+      this._handMovingY = false;
+    } else {
+      const startDead = 0.012;
+      const stopDead = 0.002;
+      const yawGain = 1.65;
+      const pitchGain = 0.68;
+      const follow = 1 - Math.exp(-dt * 10.5);
+
+      const diffX = hand.x - this._handSmoothX;
+      if (!this._handMovingX && Math.abs(diffX) > startDead) {
+        this._handMovingX = true;
+      }
+      if (this._handMovingX) {
+        if (Math.abs(diffX) <= stopDead) {
+          this._handSmoothX = hand.x;
+          this._handMovingX = false;
+        } else {
+          const stepX = clamp(diffX * follow, -0.25, 0.25);
+          this._handSmoothX += stepX;
+          this.targetYaw -= stepX * yawGain;
+        }
+      }
+
+      const diffY = hand.y - this._handSmoothY;
+      if (!this._handMovingY && Math.abs(diffY) > startDead) {
+        this._handMovingY = true;
+      }
+      if (this._handMovingY) {
+        if (Math.abs(diffY) <= stopDead) {
+          this._handSmoothY = hand.y;
+          this._handMovingY = false;
+        } else {
+          const stepY = clamp(diffY * follow, -0.25, 0.25);
+          this._handSmoothY += stepY;
+          this.targetPitch = clamp(this.targetPitch + stepY * pitchGain, -0.08, 1.12);
+        }
+      }
     }
     if (hand.zoomFactor !== null && hand.zoomFactor !== undefined && this.mode !== 'FOCUS') {
       const desiredDist = 33.5 - hand.zoomFactor * (33.5 - 16.0);
@@ -646,6 +760,10 @@ export class Experience {
     const prevPhotoVisible = this.photoWall.visible;
     const prevAnyOpacity = this.photoWall.anyOpacityVisible;
     const prevGroupVisible = this.photoWall.group.visible;
+    const cu = this.compositeMat.uniforms;
+    const prevCompScatter = cu.u_scatter.value;
+    const prevCompIntro = cu.u_intro.value;
+    const prevCompYaw = cu.u_yaw.value;
     const pixelScale = (this.renderH * 0.5) / Math.tan((47 * Math.PI) / 360);
 
     try {
@@ -654,6 +772,9 @@ export class Experience {
       this.distance = 25.5;
       this.scatterFactor = 0;
       this.introProgress = 1;
+      cu.u_scatter.value = 0;
+      cu.u_intro.value = 1;
+      cu.u_yaw.value = this.yaw;
       this.photoWall.setVisible(false);
       this.treeParticles.update(0, this.elapsed, pixelScale, 0, 1);
       this.ribbonMesh.update(this.elapsed, 0, this.lerpState.ribbonColor, 1);
@@ -677,6 +798,9 @@ export class Experience {
       this.photoWall.visible = prevPhotoVisible;
       this.photoWall.anyOpacityVisible = prevAnyOpacity;
       this.photoWall.group.visible = prevGroupVisible;
+      cu.u_scatter.value = prevCompScatter;
+      cu.u_intro.value = prevCompIntro;
+      cu.u_yaw.value = prevCompYaw;
       this._updateTree(0, pixelScale);
       this._updateCamera();
       this._renderFrame();
@@ -746,6 +870,10 @@ export class Experience {
     this.lerpState.skyBase.lerp(tmp.set(...t.skyBase), k);
     this.lerpState.skyGlow.lerp(tmp.set(...t.skyGlow), k);
     this.lerpState.floorHaze.lerp(tmp.set(...t.floorHaze), k);
+    this.lerpState.auroraA.lerp(tmp.set(...(t.auroraA || [0.06, 0.34, 0.32])), k);
+    this.lerpState.auroraB.lerp(tmp.set(...(t.auroraB || [0.24, 0.14, 0.42])), k);
+    this.lerpState.nebulaA.lerp(tmp.set(...(t.nebulaA || [0.42, 0.15, 0.32])), k);
+    this.lerpState.nebulaB.lerp(tmp.set(...(t.nebulaB || [0.38, 0.25, 0.11])), k);
     this.lerpState.ribbonColor.lerp(tmp.set(...t.ribbonColor), k);
 
     this.treeParticles.setLerpedTheme(
@@ -760,6 +888,10 @@ export class Experience {
     cu.u_skyBase.value.copy(this.lerpState.skyBase);
     cu.u_skyGlow.value.copy(this.lerpState.skyGlow);
     cu.u_floorHaze.value.copy(this.lerpState.floorHaze);
+    cu.u_auroraA.value.copy(this.lerpState.auroraA);
+    cu.u_auroraB.value.copy(this.lerpState.auroraB);
+    cu.u_nebulaA.value.copy(this.lerpState.nebulaA);
+    cu.u_nebulaB.value.copy(this.lerpState.nebulaB);
   }
 
   _updateCamera(frameTree = true) {
@@ -1006,12 +1138,12 @@ export class Experience {
         }
       }
 
-      if (!this.dragging.size && this.autoRotate && this.mode !== 'FOCUS' && !this.hoveredPhotoId) {
+      if (!this.dragging.size && !this._handDetected && this.autoRotate && this.mode !== 'FOCUS' && !this.hoveredPhotoId) {
         const rotSpeed = this.mode === 'SCATTER' ? 0.032 : 0.035;
         this.targetYaw += dt * rotSpeed;
       }
 
-      const camDamp = 1 - Math.exp(-dt * (this.introProgress < 0.9 ? 1.8 : 11.0));
+      const camDamp = 1 - Math.exp(-dt * (this.introProgress < 0.9 ? 1.8 : (this._handDetected ? 8.5 : 11.0)));
       this.yaw += (this.targetYaw - this.yaw) * camDamp;
       this.pitch += (this.targetPitch - this.pitch) * camDamp;
       this.distance += (this.targetDistance - this.distance) * camDamp;
@@ -1031,7 +1163,11 @@ export class Experience {
       this._updateCamera();
 
       const pixelScale = (this.renderH * 0.5) / Math.tan((47 * Math.PI) / 360);
-      this.compositeMat.uniforms.u_time.value = this.elapsed;
+      const cu = this.compositeMat.uniforms;
+      cu.u_time.value = this.elapsed;
+      cu.u_scatter.value = this.scatterFactor;
+      cu.u_yaw.value = this.yaw;
+      cu.u_intro.value = this.introProgress;
       this._updateTree(dt, pixelScale);
       this.sparkBurst.update(dt, pixelScale);
       for (const star of this.shootingStars) {

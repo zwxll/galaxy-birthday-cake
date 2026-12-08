@@ -459,8 +459,12 @@ void main() {
   float digitLight = digitAmount * (1.0 - morph);
   if (digitLight > 0.0) {
     float glint = pow(sparkle, 8.0);
-    vec3 gold = vec3(1.0, 0.81, 0.49);
-    col = mix(col, gold * (0.18 + 3.0 * glint), digitLight);
+    vec3 ageNorm = u_ageColor / max(max(u_ageColor.r, max(u_ageColor.g, u_ageColor.b)), 0.001);
+    vec3 topNorm = u_palette[4] / max(max(u_palette[4].r, max(u_palette[4].g, u_palette[4].b)), 0.001);
+    vec3 roleRaw = resolveRoleColor(aColorSpec.x, 0.0);
+    vec3 roleNorm = roleRaw / max(max(roleRaw.r, max(roleRaw.g, roleRaw.b)), 0.001);
+    vec3 digitTint = mix(mix(ageNorm, roleNorm, 0.38), mix(topNorm, vec3(1.0), 0.25), 0.26 + 0.48 * glint);
+    col = mix(col, digitTint * (0.22 + 3.1 * glint), digitLight);
     float digitSize = mix(2.25, 6.7, glint) * clamp(u_pixelScale / 850.0, 0.92, 1.40);
     gl_PointSize = mix(gl_PointSize, digitSize, digitLight);
     v_rippleBoost *= 1.0 - digitLight;
