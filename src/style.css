@@ -731,7 +731,6 @@ select:focus-visible,
   }
 
   .divider,
-  #btn-full,
   .quality-wrap,
   .status,
   .brand-mark,
@@ -753,7 +752,7 @@ select:focus-visible,
     min-height: 30px;
     height: 30px;
     font-size: 12px;
-    padding: 0 8px;
+    padding: 0 6.5px;
   }
 
   .toolbar .icon-btn {

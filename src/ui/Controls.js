@@ -4,6 +4,12 @@ import { MAX_SHARE_PHOTOS, treeShareUrl } from '../storage/TreeShare.js';
 import { TreeShareDialog } from './TreeShareDialog.js';
 import { BlessingFinale } from './BlessingFinale.js';
 import { showUploadNotice, updateUploadNotice, hideUploadNotice } from './UploadNotice.js';
+import {
+  getFullscreenElement,
+  isFullscreenSupported,
+  enterFullscreen,
+  exitFullscreen,
+} from './MobileLandscape.js';
 
 const GREETING_STORAGE_KEY = 'galaxy_cake_greeting';
 const BLESSING_STORAGE_KEY = 'galaxy_cake_blessing';
@@ -116,6 +122,7 @@ export class Controls {
     this.syncRotateUI();
     this.syncModeUI();
     this.syncSoundUI();
+    this.syncFullscreenUI();
     this.sound?.setOnChange?.(() => this.syncSoundUI());
     if (sharedTree) {
       document.body.classList.add('shared-mode');
@@ -487,6 +494,16 @@ export class Controls {
     this._updateHintText?.();
   }
 
+  _showFullscreenFallbackTip() {
+    const ua = navigator?.userAgent || '';
+    const message = /MicroMessenger/i.test(ua)
+      ? '微信内不支持网页全屏，请点右上角「···」用浏览器打开'
+      : /iPhone|iPod/i.test(ua)
+        ? 'iPhone 浏览器不支持按钮全屏，可「添加到主屏幕」或隐藏工具栏'
+        : '当前浏览器不支持网页全屏';
+    this._showToast(message, 4500);
+  }
+
   applyThemeUI(themeId) {
     const theme = THEMES[themeId];
     if (!theme) return;
@@ -532,6 +549,14 @@ export class Controls {
     const fpsPart = fps ? ` · ${fps} FPS` : '';
     const timePart = ms !== undefined ? ` · ${ms} ms` : '';
     this.statusEl.textContent = `${count.toLocaleString()} 粒子 · ${theme} · ${modeText}${fpsPart}${timePart}`;
+  }
+
+  syncFullscreenUI() {
+    if (!this.btnFull) return;
+    const active = Boolean(getFullscreenElement());
+    this.btnFull.classList.toggle('active', active);
+    this.btnFull.textContent = active ? '退出全屏' : '全屏';
+    this.btnFull.setAttribute('aria-label', active ? '退出全屏' : '切换全屏');
   }
 
   syncSoundUI() {
@@ -801,11 +826,17 @@ export class Controls {
   }
 
   _toggleFullscreen() {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
+    if (getFullscreenElement()) {
+      exitFullscreen();
+      return;
     }
+    if (!isFullscreenSupported()) {
+      this._showFullscreenFallbackTip();
+      return;
+    }
+    enterFullscreen().then((ok) => {
+      if (!ok) this._showFullscreenFallbackTip();
+    });
   }
 
   setToolbarHidden(hidden) {
@@ -975,6 +1006,8 @@ export class Controls {
     });
 
     this.btnFull.addEventListener('click', () => this._toggleFullscreen());
+    document.addEventListener('fullscreenchange', () => this.syncFullscreenUI());
+    document.addEventListener('webkitfullscreenchange', () => this.syncFullscreenUI());
     this.btnToolbarHide?.addEventListener('click', () => this.setToolbarHidden(true));
     this.btnToolbarShow?.addEventListener('click', () => this.setToolbarHidden(false));
 
