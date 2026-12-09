@@ -251,7 +251,7 @@ export class Experience {
   }
 
   _defaultDistance() {
-    return this._isPortraitPhone() ? 22.0 : 23.0;
+    return this._isPortraitPhone() ? 28.5 : 23.0;
   }
 
   _initRenderer() {
@@ -769,7 +769,7 @@ export class Experience {
     try {
       this.yaw = -Math.PI / 2;
       this.pitch = 0.22;
-      this.distance = 25.5;
+      this.distance = this._isPortraitPhone() ? 34.5 : 29.5;
       this.scatterFactor = 0;
       this.introProgress = 1;
       cu.u_scatter.value = 0;
@@ -778,7 +778,7 @@ export class Experience {
       this.photoWall.setVisible(false);
       this.treeParticles.update(0, this.elapsed, pixelScale, 0, 1);
       this.ribbonMesh.update(this.elapsed, 0, this.lerpState.ribbonColor, 1);
-      this._updateCamera(false);
+      this._updateCamera(false, this._isPortraitPhone() ? 5.35 : 5.05);
       this._renderFrame(false);
 
       const glCanvas = this.renderer.domElement;
@@ -894,13 +894,13 @@ export class Experience {
     cu.u_nebulaB.value.copy(this.lerpState.nebulaB);
   }
 
-  _updateCamera(frameTree = true) {
+  _updateCamera(frameTree = true, targetYOverride = null) {
     const cp = Math.cos(this.pitch);
     const sp = Math.sin(this.pitch);
     const cy = Math.cos(this.yaw);
     const sy = Math.sin(this.yaw);
 
-    const targetY = this._isPortraitPhone() ? 5.15 : 4.25;
+    const targetY = targetYOverride ?? (this._isPortraitPhone() ? 5.15 : 4.25);
     const wide = frameTree && !this.mobile && window.innerWidth > 820
       ? clamp((this.camera.aspect - 1.1) / 0.45, 0, 1)
       : 0;

@@ -136,7 +136,7 @@ export async function renderTreeSharePoster({
   ctx.shadowColor = accent;
   ctx.shadowBlur = 22;
   ctx.fillStyle = textColor;
-  ctx.font = 'italic 64px Georgia, "Times New Roman", "PingFang SC", serif';
+  ctx.font = '400 72px "Great Vibes", "Long Cang", Georgia, "Times New Roman", "PingFang SC", serif';
   ctx.fillText(cleanGreeting, W / 2, cardY + 112, cardW - 96);
   ctx.restore();
 

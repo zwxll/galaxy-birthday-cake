@@ -110,11 +110,11 @@ body.landscape-rotated #scene {
   top: calc(15 * var(--view-h));
   margin: 0;
   z-index: 3;
-  font-family: "Snell Roundhand", "Apple Chancery", "URW Chancery L", "Brush Script MT", "Segoe Script", cursive;
-  font-style: italic;
-  font-weight: 500;
-  font-size: clamp(26px, calc(3.6 * var(--view-w)), 56px);
-  line-height: 1.15;
+  font-family: "Great Vibes", "Long Cang", "Snell Roundhand", "Apple Chancery", "Brush Script MT", "Segoe Script", Georgia, serif;
+  font-style: normal;
+  font-weight: 400;
+  font-size: clamp(34px, calc(4.6 * var(--view-w)), 68px);
+  line-height: 1.2;
   letter-spacing: 0.025em;
   color: var(--greeting-color);
   text-shadow: var(--greeting-shadow);
@@ -773,7 +773,7 @@ select:focus-visible,
     max-width: calc(92 * var(--view-w));
     margin: 0 auto;
     text-align: center;
-    font-size: clamp(24px, calc(7 * var(--view-w)), 36px);
+    font-size: clamp(34px, calc(9.5 * var(--view-w)), 48px);
   }
 
   .hint {
