@@ -3,6 +3,7 @@ import { normalizeImageFile } from '../storage/PhotoStore.js';
 import { MAX_SHARE_PHOTOS, treeShareUrl } from '../storage/TreeShare.js';
 import { TreeShareDialog } from './TreeShareDialog.js';
 import { BlessingFinale } from './BlessingFinale.js';
+import { showUploadNotice, updateUploadNotice, hideUploadNotice } from './UploadNotice.js';
 
 const GREETING_STORAGE_KEY = 'galaxy_cake_greeting';
 const BLESSING_STORAGE_KEY = 'galaxy_cake_blessing';
@@ -923,32 +924,39 @@ export class Controls {
       const accepted = files.slice(0, remaining);
       const skipped = files.length - accepted.length;
       let added = 0;
-      for (const file of accepted) {
-        if (this.experience.photoWall.items.length >= MAX_SHARE_PHOTOS) break;
-        try {
-          const normalized = await normalizeImageFile(file);
-          const item = {
-            id: `photo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            ...normalized,
-          };
-          await this.photoStore?.add(item);
-          this.experience.photoWall.addPhoto(item);
-          added++;
-        } catch (err) {
-          console.warn('Upload photo skipped:', err);
+      if (this.btnPhotoUpload) this.btnPhotoUpload.disabled = true;
+      showUploadNotice(`正在上传照片 1 / ${accepted.length}…`);
+      try {
+        for (const [index, file] of accepted.entries()) {
+          if (this.experience.photoWall.items.length >= MAX_SHARE_PHOTOS) break;
+          updateUploadNotice(`正在上传照片 ${index + 1} / ${accepted.length}…`);
+          try {
+            const normalized = await normalizeImageFile(file);
+            const item = {
+              id: `photo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              ...normalized,
+            };
+            await this.photoStore?.add(item);
+            this.experience.photoWall.addPhoto(item);
+            added++;
+          } catch (err) {
+            console.warn('Upload photo skipped:', err);
+          }
         }
+        if (skipped > 0) {
+          this._setPhotoModalStatus(
+            `每位用户最多上传 ${MAX_SHARE_PHOTOS} 张照片，已添加前 ${added} 张（超出 ${skipped} 张未导入）。`
+          );
+        } else {
+          this._setPhotoModalStatus('');
+        }
+        if (!this.experience.photoWall.visible) {
+          this.experience.photoWall.setVisible(true);
+        }
+      } finally {
+        hideUploadNotice();
+        this.refreshPhotoUI();
       }
-      if (skipped > 0) {
-        this._setPhotoModalStatus(
-          `每位用户最多上传 ${MAX_SHARE_PHOTOS} 张照片，已添加前 ${added} 张（超出 ${skipped} 张未导入）。`
-        );
-      } else {
-        this._setPhotoModalStatus('');
-      }
-      if (!this.experience.photoWall.visible) {
-        this.experience.photoWall.setVisible(true);
-      }
-      this.refreshPhotoUI();
     });
 
     this.btnPhotoClear?.addEventListener('click', async () => {
@@ -983,7 +991,11 @@ export class Controls {
     });
 
     document.addEventListener('keydown', (e) => {
-      if (this.editingGreeting || document.getElementById('tree-share-dialog').open) return;
+      if (
+        this.editingGreeting ||
+        document.getElementById('tree-share-dialog')?.open ||
+        document.getElementById('upload-notice-dialog')?.open
+      ) return;
       if (e.key === 'Escape') {
         if (this.blessingModal && !this.blessingModal.classList.contains('hidden')) {
           this.closeBlessingModal();

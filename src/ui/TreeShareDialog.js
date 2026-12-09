@@ -2,6 +2,7 @@ import {
   MAX_SHARE_PHOTOS, createTreeShare, requestTreeShare, treeShareIdentity, treeShareUrl,
 } from '../storage/TreeShare.js';
 import { renderTreeSharePoster } from './TreeSharePoster.js';
+import { showUploadNotice, updateUploadNotice, hideUploadNotice } from './UploadNotice.js';
 
 const SHARER_NAME_KEY = 'galaxy_cake_sharer_name';
 
@@ -159,11 +160,16 @@ export class TreeShareDialog {
       saveSharerName(sharerName);
       submit.disabled = this.closeButton.disabled = sharerInput.disabled = true;
       choices.forEach((choice) => { choice.disabled = true; });
+      showUploadNotice(photos.length ? '正在准备上传照片…' : '正在生成分享海报…');
       try {
         const treeCanvas = tree.captureTree?.();
         const id = await createTreeShare({ ...tree, photos }, {
-          onProgress: (message) => { this.status.textContent = message; },
+          onProgress: (message) => {
+            this.status.textContent = message;
+            updateUploadNotice(message);
+          },
         });
+        updateUploadNotice('正在合成分享海报…');
         await this.showLink(id, {
           greeting: tree.greeting,
           blessing: tree.blessing,
@@ -175,6 +181,7 @@ export class TreeShareDialog {
       } catch (error) {
         this.status.textContent = error.message;
       } finally {
+        hideUploadNotice();
         this.closeButton.disabled = sharerInput.disabled = false;
         choices.forEach((choice) => { choice.disabled = false; });
         submit.disabled = false;
