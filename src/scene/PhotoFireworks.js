@@ -9,6 +9,7 @@ const STAGGER_SECONDS = 1;
 const PHOTO_CUTOFF = 1.2;
 const SPARK_RAYS = 228;
 const SPARK_TAIL = 6;
+const MAX_CACHE_ENTRIES = 8;
 
 const CENTER_SLOT = [0.50, 0.50, 0.90, 0.82];
 const PORTRAIT_SLOTS = {
@@ -70,7 +71,7 @@ export function sampleFireworkImage(rgba, width, height) {
   };
 }
 
-async function loadPhoto(dataUrl) {
+async function loadPhoto(dataUrl, { mobile = false } = {}) {
   const image = new Image();
   if (/^https?:\/\//i.test(dataUrl)) image.crossOrigin = 'anonymous';
   image.src = dataUrl;
@@ -78,7 +79,9 @@ async function loadPhoto(dataUrl) {
 
   const width = image.naturalWidth;
   const height = image.naturalHeight;
-  const ratio = Math.min(310 / Math.max(width, height), Math.sqrt(38000 / (width * height)));
+  const maxSide = mobile ? 240 : 310;
+  const maxPixels = mobile ? 22000 : 38000;
+  const ratio = Math.min(maxSide / Math.max(width, height), Math.sqrt(maxPixels / (width * height)));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(width * ratio));
   canvas.height = Math.max(1, Math.round(height * ratio));
@@ -369,6 +372,8 @@ export class PhotoFireworks {
     this.onSound = onSound;
     this.run = null;
     this.slots = [];
+    this.cache = new Map();
+    this.inflight = new Map();
     this.scene = new THREE.Scene();
     this.scene.visible = false;
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 30);
@@ -400,6 +405,7 @@ export class PhotoFireworks {
       photos: [...photos],
       slots: this.slots.slice(0, count),
       reducedMotion,
+      mobile: Boolean(mobile),
       index: 0,
       shown: 0,
       pending: [],
@@ -415,6 +421,41 @@ export class PhotoFireworks {
     return true;
   }
 
+  _decodeCached(url, mobile = false) {
+    if (this.cache.has(url)) {
+      return Promise.resolve(this.cache.get(url));
+    }
+    if (this.inflight.has(url)) {
+      return this.inflight.get(url);
+    }
+    const task = new Promise((resolve) => resolve(this.decode(url, { mobile })))
+      .then((cloud) => {
+        if (cloud?.positions?.length) {
+          if (this.cache.size >= MAX_CACHE_ENTRIES && !this.cache.has(url)) {
+            const oldestKey = this.cache.keys().next().value;
+            this.cache.delete(oldestKey);
+          }
+          this.cache.set(url, cloud);
+        }
+        return cloud;
+      })
+      .finally(() => {
+        this.inflight.delete(url);
+      });
+    this.inflight.set(url, task);
+    return task;
+  }
+
+  preload(photos = [], { limit = 3, mobile = false } = {}) {
+    const urls = [];
+    for (const url of photos) {
+      if (!url || urls.includes(url)) continue;
+      urls.push(url);
+      if (urls.length >= limit) break;
+    }
+    return Promise.allSettled(urls.map((url) => this._decodeCached(url, mobile)));
+  }
+
   stop(outcome = 'stopped') {
     if (!this.run) return;
     const { slots } = this.run;
@@ -428,15 +469,32 @@ export class PhotoFireworks {
   async _loadNext(run) {
     run.loading = true;
     const size = run.groupSizes ? run.groupSizes.shift() : 1;
-    while (this.run === run && run.pending.length < size && run.index < run.photos.length) {
-      let cloud;
-      try {
-        cloud = await this.decode(run.photos[run.index++]);
-      } catch {
-        continue;
+    if (size <= 1) {
+      while (this.run === run && run.pending.length < size && run.index < run.photos.length) {
+        let cloud;
+        try {
+          cloud = await this._decodeCached(run.photos[run.index++], run.mobile);
+        } catch {
+          continue;
+        }
+        if (this.run !== run || !cloud?.positions?.length) continue;
+        run.pending.push(cloud);
       }
-      if (this.run !== run || !cloud.positions.length) continue;
-      run.pending.push(cloud);
+    } else {
+      while (this.run === run && run.pending.length < size && run.index < run.photos.length) {
+        const need = size - run.pending.length;
+        const batch = run.photos.slice(run.index, run.index + need);
+        run.index += batch.length;
+        const results = await Promise.allSettled(
+          batch.map((url) => this._decodeCached(url, run.mobile))
+        );
+        if (this.run !== run) break;
+        for (const result of results) {
+          if (result.status === 'fulfilled' && result.value?.positions?.length) {
+            run.pending.push(result.value);
+          }
+        }
+      }
     }
     run.loading = false;
     if (this.run === run && !run.pending.length && !run.group && !this.scene.visible) {
@@ -512,6 +570,8 @@ export class PhotoFireworks {
 
   dispose() {
     this.stop();
+    this.cache.clear();
+    this.inflight.clear();
     for (const firework of this.slots) firework.dispose();
   }
 }

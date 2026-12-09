@@ -375,3 +375,69 @@ test('clearing the opening blessing leaves the photo countdown scheduled', () =>
   controls.cancelIntroPoetry();
   assert.equal(cancelled, 1);
 });
+
+test('preload warms and caches decoded clouds so fireworks launch immediately without duplicate decodes', async (t) => {
+  const seen = [];
+  const makeFrame = (id) => ({
+    ...sampleFireworkImage(new Uint8ClampedArray([180, 120, 90, 255]), 1, 1),
+    source: { id },
+  });
+  const show = new PhotoFireworks(() => {}, async (id) => {
+    seen.push(id);
+    return makeFrame(id);
+  });
+  t.after(() => show.dispose());
+
+  await show.preload(['a', 'b', 'c', 'd'], { limit: 3, mobile: true });
+  assert.deepEqual(seen, ['a', 'b', 'c']);
+
+  show.start(['a', 'b', 'c'], false, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(seen, ['a', 'b', 'c']);
+  show.update(0.25, true, 390, 844);
+  assert.equal(show.scene.visible, true);
+});
+
+test('mobile multi-photo groups decode in parallel while preserving order and skipping failures', async (t) => {
+  let currentInflight = 0;
+  let maxInflight = 0;
+  const resolvers = new Map();
+  const makeFrame = (id) => ({
+    ...sampleFireworkImage(new Uint8ClampedArray([180, 120, 90, 255]), 1, 1),
+    source: { id },
+  });
+  const show = new PhotoFireworks(() => {}, (id) => {
+    currentInflight += 1;
+    maxInflight = Math.max(maxInflight, currentInflight);
+    return new Promise((resolve, reject) => {
+      resolvers.set(id, {
+        resolve: (value) => { currentInflight -= 1; resolve(value); },
+        reject: (err) => { currentInflight -= 1; reject(err); },
+      });
+    });
+  });
+  t.after(() => show.dispose());
+
+  // 4 photos on mobile => groupSizes = [1, 2, 1]
+  show.start(['p1', 'p2-bad', 'p3', 'p4'], false, true);
+  resolvers.get('p1').resolve(makeFrame('p1'));
+  await new Promise(resolve => setImmediate(resolve));
+  show.update(0.25, true, 390, 844);
+  // Advance past p1 lifetime and staggered launch to start group 2 (size = 2)
+  for (let i = 0; i < 20; i++) show.update(0.25, true, 390, 844);
+  assert.equal(currentInflight, 2);
+  assert.equal(maxInflight, 2);
+  assert.ok(resolvers.has('p2-bad'));
+  assert.ok(resolvers.has('p3'));
+
+  resolvers.get('p3').resolve(makeFrame('p3'));
+  resolvers.get('p2-bad').reject(new Error('bad image'));
+  await new Promise(resolve => setImmediate(resolve));
+  resolvers.get('p4').resolve(makeFrame('p4'));
+  await new Promise(resolve => setImmediate(resolve));
+
+  show.update(0.25, true, 390, 844);
+  const stages = show.scene.children.filter(stage => stage.visible);
+  assert.equal(stages.length, 1);
+  assert.equal(stages[0].children[1].material.uniforms.u_image.value.image.id, 'p3');
+});

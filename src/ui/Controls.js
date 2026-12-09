@@ -140,6 +140,10 @@ export class Controls {
         this.experience.photoWall.addPhoto({ id: photo.id, dataUrl: photo.url });
       }
       this.refreshPhotoUI();
+      this.experience.photoFireworks?.preload?.(
+        sharedTree.photos.map((photo) => photo.url).filter(Boolean),
+        { mobile: this.experience.mobile }
+      );
     } else {
       this.storedPhotosReady = this._loadStoredPhotos();
       new TreeShareDialog(() => ({
@@ -611,6 +615,10 @@ export class Controls {
       this.experience.photoWall.addPhoto(item);
     }
     this.refreshPhotoUI();
+    this.experience.photoFireworks?.preload?.(
+      list.map((item) => item.dataUrl).filter(Boolean),
+      { mobile: this.experience.mobile }
+    );
   }
 
   _setPhotoModalStatus(message) {
@@ -987,6 +995,10 @@ export class Controls {
       } finally {
         hideUploadNotice();
         this.refreshPhotoUI();
+        this.experience.photoFireworks?.preload?.(
+          this.experience.photoWall.items.map((item) => item.dataUrl).filter(Boolean),
+          { mobile: this.experience.mobile }
+        );
       }
     });
 
